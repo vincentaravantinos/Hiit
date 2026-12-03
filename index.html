@@ -4263,12 +4263,6 @@ function ellipModalShow(mode) {
   document.getElementById('ellip-modal').dataset.mode = mode;
   document.getElementById('ellip-modal').style.display = 'flex';
 }
-function ellipModalBusyNote() {
-  const m = document.getElementById('ellip-modal');
-  if (!m || m.style.display === 'none' || m.dataset.mode !== 'connect') return;
-  document.getElementById('ellip-modal-text').textContent =
-    'La console est encore occupée par la connexion précédente — ça se libère tout seul en une minute environ. Continue de pédaler.';
-}
 function ellipModalHide() { document.getElementById('ellip-modal').style.display = 'none'; }
 async function ellipGateThenStart(btn) {
   if (!sensorStartBlocked()) launchSpotifyOnTap(); // avant tout await : le tap compte encore pour Chrome
@@ -4359,7 +4353,13 @@ async function ellipConnect(tries = 3) {
       ellipDataChar.removeEventListener('characteristicvaluechanged', ellipOnData);
       ellipDataChar.addEventListener('characteristicvaluechanged', ellipOnData);
       ellipLastD = null;
-      await withTimeout(ellipDataChar.startNotifications(), 5000, 'notifications elliptique');
+      // (20/11) Juste après une séance ou un rechargement de page, la console met jusqu'à
+      // ~90 s à réaccepter les notifications FTMS (timeout en boucle). Le protocole iConsole
+      // suffit (vitesse → distance, niveau) : on continue sans FTMS, et on n'abandonne que
+      // si l'iConsole échoue aussi.
+      let ftmsOk = true;
+      try { await withTimeout(ellipDataChar.startNotifications(), 5000, 'notifications elliptique'); }
+      catch (e) { ftmsOk = false; logError('Elliptique : FTMS muet, on tente l\'iConsole seul', e); }
       if (ellipCp) {
         ellipCp.removeEventListener('characteristicvaluechanged', ellipOnCp);
         ellipCp.addEventListener('characteristicvaluechanged', ellipOnCp);
@@ -4370,14 +4370,18 @@ async function ellipConnect(tries = 3) {
       ellipConnected = true; ellipConnecting = false;
       log(`Elliptique connecté : ${ellipDev.name || 'console FTMS'}`);
       ellipRenderStatus(); ellipRenderLive();
+      if (!ftmsOk) {
+        let ok = await ellipIcStart(server);
+        if (ok) { await sleep(2000); ok = !!(ellipIc && Date.now() - ellipIc.at < 3000); } // des trames arrivent-elles ?
+        if (!ok) { ellipConnected = false; ellipConnecting = true; ellipIcStop(); throw new Error('ni FTMS ni iConsole ne répondent'); }
+        logAppend('Elliptique : connecté via iConsole seul (FTMS muet)');
+        ellipApplyLevel();
+        return true;
+      }
       ellipIcStart(server).then(ok => { if (ok) ellipApplyLevel(); });
       return true;
     } catch (e) {
       logError(`Connexion elliptique (essai ${i + 1}/${tries})`, e);
-      // (20/11) Constat : jusqu'à ~1 min 30 après une connexion précédente (séance arrêtée,
-      // app rechargée), la console accepte le lien mais refuse tout abonnement aux données.
-      // Seule l'attente débloque : on le dit dans la fenêtre plutôt que de paraître figé.
-      if (/notifications/.test((e && e.message) || '')) ellipModalBusyNote();
       try { ellipDev.gatt.disconnect(); } catch (_) {}
       await sleep(1500);
     }
