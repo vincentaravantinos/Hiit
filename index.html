@@ -4394,15 +4394,6 @@ function ellipOnDisconnect() {
   if (ellipWanted) setTimeout(() => { if (ellipWanted && !ellipConnected) ellipConnect(); }, 1500);
 }
 
-// (20/11) Rechargement de la page (mise à jour) avec la console connectée : Android garde
-// l'ancienne connexion de la page morte, et la nouvelle page voit ensuite ses abonnements
-// refusés pendant des minutes (journal du 20/11 : échecs après chaque mise à jour). On
-// coupe donc proprement les liens Bluetooth quand la page s'en va — hors séance seulement.
-window.addEventListener('pagehide', () => {
-  if (ellipSessionLive()) return;
-  try { ellipWanted = false; if (ellipDev && ellipDev.gatt.connected) ellipDev.gatt.disconnect(); } catch (e) {}
-  try { if (typeof device !== 'undefined' && device && device.gatt && device.gatt.connected) device.gatt.disconnect(); } catch (e) {}
-});
 function ellipDisconnect() {
   ellipWanted = false;
   try { if (ellipDev && ellipDev.gatt.connected) ellipDev.gatt.disconnect(); } catch (e) {}
