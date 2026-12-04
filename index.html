@@ -2322,6 +2322,7 @@ function liveOnData(dv) {
     if (gap > LIVE_GAP_TOL_S) liveFill(st, Math.round(gap * st.fs), 'trames perdues');
   }
   st.lastTs = ts;
+  if (st.name === 'ACC') L.accAt = now;
   for (const smp of dec) st.samples.push(smp.map(v => v * st.factor));
   liveLagNote(now, ts);
 }
@@ -2348,6 +2349,7 @@ function liveOnHr(dv) {
 }
 function liveHrTick() {
   const L = liveSession; if (!L) return;
+  liveAccWatchdog(L);
   const fresh = L.hr.lastAt && Date.now() - L.hr.lastAt < 4000;
   if (L.hr.mode === 'live') L.hr.samples.push({ hr: fresh ? L.hr.latest : 0 });
   const el = document.getElementById('t-hr');
@@ -2406,6 +2408,57 @@ async function liveStartHr(first) {
     L.hr.mode = 'internal';
   }
 }
+// ---- (04/12) Garde-fou « capteur muet » : le 04/12, le capteur a accepté le direct mais
+// aucune trame de mouvement n'est arrivée de toute la séance (lien intact, FC et elliptique
+// OK) : reps perdues sans aucun signe. Désormais, sans trame ACC depuis 5 s au départ
+// (10 s en cours de séance), l'abonnement au canal de données et les flux sont relancés ;
+// si c'est toujours muet 8 s après, bandeau rouge (pas de voix, choix de Vincent), avec
+// une nouvelle relance toutes les 20 s. Le bandeau disparaît dès que les données reviennent.
+const ACC_MUTE_START_S = 5, ACC_MUTE_S = 10, ACC_MUTE_BANNER_S = 8, ACC_RETRY_EVERY_S = 20;
+function liveAccWatchdog(L) {
+  if (L.reconnecting || L.wdBusy || !L.streamsAt || tState === 'idle' || tState === 'done') return;
+  const now = Date.now();
+  const silentS = (now - (L.accAt || L.streamsAt)) / 1000;
+  if (silentS < (L.accAt ? ACC_MUTE_S : ACC_MUTE_START_S)) {
+    if (L.mute) { L.mute = false; liveMuteBanner(false); logAppend('Capteur : données de mouvement revenues.'); }
+    return;
+  }
+  const sinceTry = L.wdLastAt ? (now - L.wdLastAt) / 1000 : Infinity;
+  if (L.wdTries && !L.mute && sinceTry >= ACC_MUTE_BANNER_S) {
+    L.mute = true; liveMuteBanner(true);
+    logAppend('Capteur muet : toujours aucune donnée de mouvement après relance — bandeau affiché.');
+  }
+  if (sinceTry >= (L.wdTries ? ACC_RETRY_EVERY_S : 0)) liveAccRestart(L, Math.round(silentS));
+}
+async function liveAccRestart(L, silentS) {
+  L.wdBusy = true; L.wdTries = (L.wdTries || 0) + 1; L.wdLastAt = Date.now();
+  logAppend(`Capteur muet : aucune donnée de mouvement depuis ${silentS} s — relance du flux (essai ${L.wdTries}).`);
+  try {
+    if (dataChar) {
+      try { await withTimeout(dataChar.stopNotifications(), 3000, 'désabonnement données'); } catch (e) {}
+      await withTimeout(dataChar.startNotifications(), 5000, 'réabonnement données');
+    }
+    if (liveSession === L) {
+      for (const st of Object.values(L.streams)) st.needSync = true;
+      await liveStartStreams();
+    }
+  } catch (err) { logError('Relance du flux capteur', err); }
+  L.wdLastAt = Date.now();
+  L.wdBusy = false;
+}
+function liveMuteBanner(show) {
+  let box = document.getElementById('mute-banner');
+  if (!show) { if (box) box.remove(); return; }
+  if (box) return;
+  const anchor = document.getElementById('update-banner');
+  if (!anchor) return;
+  box = document.createElement('div');
+  box.id = 'mute-banner';
+  box.style.cssText = 'position:sticky;top:0;z-index:999;background:#5a1d1d;border-bottom:2px solid #e74c3c;padding:10px 14px;font-family:var(--font);text-align:center;font-size:14px;font-weight:700;color:#fff';
+  box.textContent = '⚠️ Capteur muet — mouvements non reçus, reps non comptées';
+  anchor.insertAdjacentElement('afterend', box);
+}
+
 // Ne lève jamais : true si la séance tourne en direct.
 async function liveStart() {
   try {
@@ -2415,6 +2468,7 @@ async function liveStart() {
       await stopStrayRecordings();
       liveSession.startedAt = Date.now();
       await liveStartStreams();
+      liveSession.streamsAt = Date.now();
       await liveStartHr(true);
     }, 2);
     liveSession.hr.timer = setInterval(liveHrTick, 1000);
@@ -2427,6 +2481,7 @@ async function liveStart() {
   }
 }
 function liveDispose() {
+  liveMuteBanner(false);
   liveRepStop();
   if (liveSession) clearInterval(liveSession.hr.timer);
   liveSession = null;
@@ -2443,6 +2498,7 @@ function liveOnLinkLost() {
         await ensureConnected(2);
         if (liveSession !== L) break;
         await liveStartStreams();
+        L.streamsAt = Date.now(); L.accAt = null;
         await liveStartHr(false);
         log('Capteur reconnecté, direct rétabli.');
         break;
@@ -2453,6 +2509,8 @@ function liveOnLinkLost() {
 }
 async function sensorLiveFinish(L, phaseLog, rewindEvents, endedAtMs) {
   clearInterval(L.hr.timer);
+  liveMuteBanner(false);
+  if (L.wdTries) logAppend(`Capteur muet pendant la séance : ${L.wdTries} relance(s) du flux${L.mute ? ', toujours muet à la fin' : ''}.`);
   const startTimeStr = new Date(L.startedAt).toISOString().slice(0, 19).replace('T', ' ');
   const pick = (name) => {
     const st = Object.values(L.streams).find(x => x.name === name);
