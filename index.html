@@ -364,7 +364,7 @@ html.oura .sensor-modal .btn-skip { border: none; background: rgba(255,255,255,.
 html.oura #update-banner { background: linear-gradient(90deg,#3a4f7a,#5a4a8c) !important; }
 html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !important; }
 </style>
-<script>const APP_BUILD = '2026-12-04T16:23:12Z';</script>
+<script>const APP_BUILD = '2026-12-16T11:32:02Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -516,7 +516,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
       <div style="font-size:13px;color:var(--muted);margin-top:8px;line-height:1.6">Fonctionne quand l'app est ouverte en fond de tâche.</div>
       <div class="setting-row"><div><div class="setting-name">Tester la voix</div><div class="setting-sub" id="tts-status"></div></div><button onclick="testVoice()" style="padding:9px 14px;border:1px solid var(--border2);border-radius:8px;background:var(--surface2);color:var(--text);font-family:var(--font);font-size:12px;">Tester</button></div>
       <div class="setting-row"><div><div class="setting-name">Lièvre de reps</div><div class="setting-sub">Rejoue le rythme de tes reps de la dernière séance : « 1 » au moment de ta 1re rep d'alors, le dernier chiffre au moment de ta dernière. Bip à la place d'un chiffre qui tombe pendant une autre annonce ou dans le « 3, 2, 1 » (bip aigu = dernière rep)</div></div><div class="toggle" id="pacer-toggle" onclick="toggleLiveOpt('pacer')"></div></div>
-      <div class="setting-row"><div><div class="setting-name">Ding pour un record</div><div class="setting-sub">Un son quand tu dépasses tes reps de la dernière séance (expérimental)</div></div><div class="toggle" id="recding-toggle" onclick="toggleLiveOpt('recding')"></div></div>
+      <div class="setting-row"><div><div class="setting-name">Ding pour un record</div><div class="setting-sub">Un son quand tu dépasses tes reps ou les mètres du sprint de la dernière séance (expérimental)</div></div><div class="toggle" id="recding-toggle" onclick="toggleLiveOpt('recding')"></div></div>
     </div>
     <div class="settings-section">
       <div class="settings-label">Musique</div>
@@ -4137,6 +4137,7 @@ var ellipPhases = [];           // déroulé de séance, même format que le pha
 var ellipRecording = false;
 var ellipPhaseOdo = null;       // distance cumulée au début de la phase en cours
 var ellipRef = null;            // distance du même sprint lors de la dernière séance (même niveau)
+var ellipDinged = false;        // (16/12) ding record déjà joué pour ce sprint
 var ellipCpWaiter = null, ellipLevelBusy = false;
 
 function ellipParseBike(dv) {
@@ -4547,6 +4548,12 @@ function ellipRenderLive() {
     const d = ellipCur && ellipPhaseOdo != null ? Math.max(0, Math.round(ellipCur.odo - ellipPhaseOdo)) : 0;
     const lvl = ellipLevelNow();
     if (cur.name === ELLIP_EX) {
+      // (16/12) Ding record aussi pour le sprint : distance qui dépasse celle de la dernière séance (même tour, même niveau).
+      if (!ellipDinged && ellipRef != null && d > ellipRef && tState === 'running' && liveOptOn('recding')) {
+        ellipDinged = true;
+        beep(1568, .09, 1.0, 600); setTimeout(() => beep(2093, .16, 1.0, 600), 110);
+        try { logAppend(`Record en direct : sprint elliptique tour ${cur.round || 1} — ${d} m > ${ellipRef} m`); } catch (e) {}
+      }
       el.innerHTML = `<div style="font-size:46px;font-weight:900;font-family:'Courier New',monospace;line-height:1;color:var(--accent)">${d} m</div>`
         + `<div style="font-size:13px;color:var(--muted);margin-top:4px">${lvl != null ? `niv. ${lvl}` : ''}${ellipRef != null ? ` · dernière fois ${ellipRef} m` : ''}</div>`;
     } else {
@@ -4589,6 +4596,7 @@ function ellipOnPhaseChange() {
   if (ellipConnected && ellipCur && ellipDesiredLevel() && ellipCur.r !== ellipDesiredLevel()) ellipApplyLevel();
   const s = p.name === ELLIP_EX ? lastSprintFor(p.round || 1, ellipLevelNow()) : null;
   ellipRef = s ? s.d : null;
+  ellipDinged = false;
   ellipRenderLive();
 }
 
