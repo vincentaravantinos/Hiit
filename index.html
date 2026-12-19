@@ -386,8 +386,9 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-bar div{height:100%;border-radius:5px}
 .oura-zone-name{flex:0 0 38px;color:var(--text)}
 .oura-zone-val{color:rgba(214,222,236,.68)}
+.day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-19T08:09:14Z';</script>
+<script>const APP_BUILD = '2026-12-19T08:17:37Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -729,7 +730,8 @@ function renderDashboard(){
     const dot=document.createElement('div');
     let cls='day-dot';if(isClickable)cls+=' clickable';if(isDone)cls+=entry.type==='I'?' done':' done-recup';if(isToday)cls+=' today-ring';if(isMissed)cls+=' missed';if(isFuture)cls+=' future';if(sick)cls+=' sick';
     dot.className=cls;dot.textContent=isDone?'✓':sick?'🤒':'';
-    const histEntries=getHistoryEntries(dstr);const hcEx=hcExForDay(dstr);
+    const histEntries=getHistoryEntries(dstr);
+    if(isDone){const sc=dayHiitScore(histEntries);if(sc!=null){dot.textContent=sc;dot.classList.add('scored');}}const hcEx=hcExForDay(dstr);
     if(isClickable){
       if(histEntries.length||hcEx.length){dot.onclick=()=>showDayActionMenu(dstr,histEntries,entry,hcEx);dot.title='Voir les options';}
       else{dot.onclick=()=>toggleDay(dstr);dot.title=sick?'Retirer le jour malade':!isDone?'Ajouter Intense':entry.type==='I'?'Passer en Récup':isToday?'Marquer malade':'Retirer la séance';}
@@ -3397,6 +3399,18 @@ function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
   document.body.appendChild(modal);
 }
 
+// (19/12) Score de la meilleure séance HIIT du jour, affiché dans la pastille du Suivi.
+function dayHiitScore(entries) {
+  let best = null;
+  for (const e of entries) {
+    if (e.type !== 'hiit' || !e.summary) continue;
+    try {
+      const sc = computeHiitScore(e.summary, getHiitHistory(e.filename, e.summary.variant || null));
+      if (sc && (best == null || sc.score > best)) best = sc.score;
+    } catch (err) {}
+  }
+  return best;
+}
 function getHistoryEntries(dateStr) {
   let index = [];
   try { index = JSON.parse(localStorage.getItem(HISTORY_INDEX_KEY) || '[]'); } catch(e) { index = []; }
@@ -4711,9 +4725,7 @@ function renderSprintsHtml(combined, history) {
   if (!now || !Object.keys(now).length) return '';
   const past = (history || []).filter(e => e.summary && e.summary.sprints).map(e => e.summary.sprints);
   const lvls = [...new Set(Object.values(now).map(s => s.l).filter(v => v != null))];
-  let html = '<table class="oura-tbl">';
-  html += '<tr><th>Distance</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>';
-  html += `<tr><td>Mètres${lvls.length ? ` <span class="oura-tbl-note">niv. ${lvls.join('/')}</span>` : ''}</td>`;
+  let html = `<tr><td>Sprint (m)${lvls.length ? ` <span class="oura-tbl-note">niv. ${lvls.join('/')}</span>` : ''}</td>`;
   let total = 0, n = 0;
   for (let r = 1; r <= 4; r++) {
     const s = now[r];
@@ -4725,8 +4737,8 @@ function renderSprintsHtml(combined, history) {
   const sameLvl = p => Object.keys(now).every(r => p[r] && (now[r].l == null || p[r].l == null || p[r].l === now[r].l));
   const pastTotals = past.map(p => Object.keys(p).length === n && sameLvl(p) ? Object.values(p).reduce((a, s) => a + s.d, 0) : null);
   const ct = compareColor(total, pastTotals, 8);
-  html += `<td style="font-weight:bold;${ct ? `color:${ct.color};` : ''}">${total}</td></tr></table>`;
-  return ouraCard('Sprint elliptique', html);
+  html += `<td style="font-weight:bold;${ct ? `color:${ct.color};` : ''}">${total}</td></tr>`;
+  return html;
 }
 
 const PROGRESSION_REPS = 15;     // reps à chaque tour...
@@ -4872,8 +4884,8 @@ function trendMessages(results, combined, history) {
   return msgs;
 }
 
-function renderRepsResultsHtml(results, history = [], combined = {}) {
-  if (!results || results.length === 0) return '<p style="color:var(--muted);font-size:13px;">Aucun exercice analysé.</p>';
+function renderRepsResultsHtml(results, history = [], combined = {}, extraRows = '') {
+  if (!results || results.length === 0) return extraRows ? `<table class="oura-tbl"><tr><th>Exercice</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>${extraRows}</table>` : '<p style="color:var(--muted);font-size:13px;">Aucun exercice analysé.</p>';
   const byExercise = {};
   results.forEach(r => { (byExercise[r.name] = byExercise[r.name] || []).push(r); });
   let anyColor = false;
@@ -4900,7 +4912,7 @@ function renderRepsResultsHtml(results, history = [], combined = {}) {
     html += `<td style="font-weight:bold;${ct ? `color:${ct.color};` : ''}">${total}</td></tr>`;
     if (trend[name]) html += `<tr class="oura-trend"><td colspan="6" style="padding:0 0 8px;color:#2ecc71;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;">💪 ${trend[name]}</td></tr>`;
   }
-  html += '</table>';
+  html += extraRows + '</table>';
   return html;
 }
 
@@ -5184,9 +5196,10 @@ function showSessionResultsModal(combined, filename) {
     if (prevHr) { hrOpts.prev = prevHr.curve; hrOpts.prevLabel = prevHr.label; }
     const hrHtml = combined.hrExcluded ? '<p style="color:var(--muted);font-size:13px;">FC non représentative (capteur mal placé) — supprimée.</p>' : renderHrChartSvg(combined.hr ? combined.hr.samples : null, hrOpts);
     const hist = getHiitHistory(filename, combined.variant || null);
-    const repsHtml = (combined.noSensor
-      ? '<p style="color:var(--muted);font-size:13px;">Séance sans capteur Polar : pas de comptage des reps ni de FC.</p>'
-      : ouraCard('Répétitions', renderProgressionHtml(results, combined, hist) + renderRepsResultsHtml(results, hist, combined))) + renderSprintsHtml(combined, hist);
+    const sprintRow = renderSprintsHtml(combined, hist);
+    const repsHtml = combined.noSensor
+      ? (sprintRow ? ouraCard('Répétitions', renderRepsResultsHtml([], hist, combined, sprintRow)) : '') + '<p style="color:var(--muted);font-size:13px;">Séance sans capteur Polar : pas de comptage des reps ni de FC.</p>'
+      : ouraCard('Répétitions', renderProgressionHtml(results, combined, hist) + renderRepsResultsHtml(results, hist, combined, sprintRow));
     const recHtml = renderRecoveryHtml(combined, filename);
     const zonesHtml = renderHrZonesOuraHtml(combined);
     const chr = hiitCircuitHr(combined);
