@@ -364,7 +364,7 @@ html.oura .sensor-modal .btn-skip { border: none; background: rgba(255,255,255,.
 html.oura #update-banner { background: linear-gradient(90deg,#3a4f7a,#5a4a8c) !important; }
 html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !important; }
 </style>
-<script>const APP_BUILD = '2026-12-19T07:12:05Z';</script>
+<script>const APP_BUILD = '2026-12-19T07:22:35Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -2553,7 +2553,7 @@ function liveOptsRender() { for (const k in LIVE_OPT_LS) { const el = document.g
 // un bip : chaque rep de référence reste marquée jusqu'à la dernière (05/11 : le lièvre s'arrêtait à
 // 7 s de la fin et perdait les dernières reps, p. ex. 10 annoncées pour 13).
 const PACER_BEEP_BELOW_S = 1.0, PACER_TTS_LEAD_S = 0.3, PACER_VOICE_UNTIL_LEFT_S = 3.4;
-const PACER_FIRST_MAX_S = 2.5, PACER_END_BEFORE_S = 6.5;   // (19/12) 1re rep au plus tard 2,5 s après le top ; dernière au plus tard 0,5 s après « Prochainement »
+const PACER_FIRST_MAX_S = 2.5, PACER_END_BEFORE_S = 6.5;   // (19/12) 1re rep au plus tard 2,5 s après le top ; aucune rep jouée plus de 0,5 s après « Prochainement »
 let pacer = null, pacerIdx = -1;
 // Référence du lièvre pour la phase i, ou null. Quand il y en a une, l'annonce de début
 // d'exercice ne dit plus « N répétitions » (05/11) : le lièvre le donne, plus précisément.
@@ -2563,18 +2563,18 @@ function pacerRefFor(i) {
   if (!p || p.type !== 'work' || p.phase !== 'CIRCUIT' || REP_EXERCISES[p.name] == null) return null;
   const r0 = lastRepPaceFor(p.name, p.round || 1);
   if (!r0 || !(r0.n >= 1) || r0.first == null) return null;
-  // (19/12) Bornes du lièvre = habitudes actuelles de Vincent, pas les bords détectés de la séance
-  // de référence : il est prêt au top (1–2 s au pire) et finit sa rep dès « Prochainement »
-  // (à durée − 7 s). Les bords détectés débordent parfois (mise en place ratée par le gabarit au
-  // début, relevé/déplacement compté comme rep à la fin — surtout aux pompes déclinées) : lièvre
-  // qui part plusieurs secondes après le top et parle encore après « Prochainement ». Même nombre
-  // de reps, réparties entre les bornes ; le comptage et l'historique ne changent pas.
+  // (19/12) Le lièvre ne va JAMAIS plus vite que la séance de référence (sinon stressant et
+  // imbattable) : il garde le rythme d'alors, (dernière − 1re) / (n − 1). Seules les bornes suivent
+  // les habitudes actuelles de Vincent : prêt au top (1–2 s au pire), il finit sa rep dès
+  // « Prochainement » (durée − 7 s). 1re rep au plus tard à PACER_FIRST_MAX_S (départ tardif d'une
+  // référence mal délimitée) ; les reps de référence qui tomberaient après la borne de fin
+  // (relevé/déplacement compté comme rep, surtout aux pompes déclinées) ne sont pas jouées.
   const endCap = (p.duration || 30) - PACER_END_BEFORE_S;
+  const step = r0.n > 1 ? (r0.last - r0.first) / (r0.n - 1) : 0;
+  if (r0.n > 1 && !(step >= 0.4)) return null;
   const first = Math.min(r0.first, PACER_FIRST_MAX_S);
-  const last = r0.n > 1 ? Math.max(first + 0.4 * (r0.n - 1), Math.min(r0.last, endCap)) : first;
-  const r = { ...r0, first, last, rawFirst: r0.first, rawLast: r0.last };
-  const step = r.n > 1 ? (r.last - r.first) / (r.n - 1) : 0;
-  if (r.n > 1 && !(step >= 0.4)) return null;
+  const n = r0.n > 1 ? Math.max(1, Math.min(r0.n, Math.floor((endCap - first) / step + 1e-6) + 1)) : 1;
+  const r = { ...r0, n, first, last: Math.round((first + (n - 1) * step) * 100) / 100, rawN: r0.n, rawFirst: r0.first, rawLast: r0.last };
   return { ...r, step };
 }
 function pacerSetup(i) {
@@ -2588,7 +2588,7 @@ function pacerSetup(i) {
   }
   const p = SEQ[i], step = r.step;
   pacer = { idx: i, n: r.n, first: r.first, step, beep: r.n > 1 && step < PACER_BEEP_BELOW_S, next: 1 };
-  try { logAppend(`Lièvre ${p.name} T${p.round || 1} : ${r.n} reps de ${r.first} s à ${r.last} s (${step.toFixed(2)} s/rep${pacer.beep ? ', bips' : ''})${(r.rawFirst !== r.first || r.rawLast !== r.last) ? ` — bornes de référence ${r.rawFirst}–${r.rawLast} s ramenées` : ''}`); } catch (e) {}
+  try { logAppend(`Lièvre ${p.name} T${p.round || 1} : ${r.n} reps de ${r.first} s à ${r.last} s (${step.toFixed(2)} s/rep${pacer.beep ? ', bips' : ''})${(r.rawFirst !== r.first || r.rawN !== r.n) ? ` — référence ${r.rawN} reps de ${r.rawFirst} à ${r.rawLast} s, recalée (même rythme)` : ''}`); } catch (e) {}
 }
 function pacerTick() {
   if (pacerIdx !== tIdx) { pacerIdx = tIdx; pacerSetup(tIdx); }
@@ -3771,7 +3771,9 @@ const REP_EXERCISES = {           // début au plus tôt après le top (s) — g
   'Goblet squat': 1.0,
   'Pull ups': 1.0,
 };
-const REP_WIN_BEFORE_S = 2, REP_WIN_AFTER_S = 34, REP_END_MAX_S = 28;
+// (19/12) REP_END_MAX_S 28 → 24 : Vincent finit sa rep dès « Prochainement » (23 s) ; au-delà, le relevé et
+// le déplacement (surtout après les pompes) étaient comptés comme reps. Historique volontairement non recompté.
+const REP_WIN_BEFORE_S = 2, REP_WIN_AFTER_S = 34, REP_END_MAX_S = 24;
 const REP_CORE = [9, 21];
 
 function gaussFilterReflect(arr, sigmaSamples) {
