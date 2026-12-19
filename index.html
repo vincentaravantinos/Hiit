@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-19T08:17:37Z';</script>
+<script>const APP_BUILD = '2026-12-19T08:28:08Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -6300,11 +6300,11 @@ function renderHealthCard() {
   const oura = (h.days[todayStr()] || {}).oura;
   let reco;
   if (oura && oura.readiness != null) {
-    // Grille du service client Oura : ≥ 85 intense ; 70-84 modéré ; < 70 récup. Filtre : équilibre
-    // HRV en « Prudence » (< 70) → modéré même au-dessus de 85 (système nerveux encore sous tension).
+    // Grille du service client Oura : ≥ 85 intense ; 70-84 modéré ; < 70 récup.
+    // (19/12) Plus de filtre « équilibre HRV en Prudence » : il rétrogradait en « sans forcer » des
+    // jours à 88 où Vincent se sentait très bien. Le score Oura intègre déjà la HRV.
     const sc = oura.readiness, c = oura.contrib || {};
-    const hrvCaution = c.hrv_balance != null && c.hrv_balance < 70;
-    const st = sc >= 85 ? (hrvCaution ? 'meh' : 'ok') : sc >= 70 ? 'meh' : 'bad';
+    const st = sc >= 85 ? 'ok' : sc >= 70 ? 'meh' : 'bad';
     const weak = st === 'ok' ? [] : Object.entries(c).filter(([, v]) => v < 70).sort((x, y) => x[1] - y[1]).slice(0, 2)
       .map(([k, v]) => `${OURA_CONTRIB_FR[k] || k} ${v}`);
     const sub = [`Préparation Oura <b style="color:${color[st]};">${sc}</b>`];
