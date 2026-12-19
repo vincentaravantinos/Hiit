@@ -387,7 +387,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-name{flex:0 0 38px;color:var(--text)}
 .oura-zone-val{color:rgba(214,222,236,.68)}
 </style>
-<script>const APP_BUILD = '2026-12-19T07:51:29Z';</script>
+<script>const APP_BUILD = '2026-12-19T08:09:14Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -5098,7 +5098,7 @@ function renderHiitScoreHtml(combined, history) {
         <div style="display:flex;justify-content:space-between;font-size:15px;"><span>${names[k]}</span><span>${sc.c[k].v}</span></div>
         <div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);margin-top:7px;"><div style="height:100%;width:${Math.round(sc.c[k].s)}%;border-radius:3px;background:var(--text);"></div></div>
       </div>`).join('');
-  return `<div class="hiit-score" onclick="this.classList.toggle('open')" style="cursor:pointer;padding:18px 18px 16px;border-radius:22px;background:linear-gradient(160deg,#22384a,#161d27 70%);margin:8px 0 16px;">
+  return `<div class="hiit-score open" style="padding:18px 18px 16px;border-radius:22px;background:linear-gradient(160deg,#22384a,#161d27 70%);margin:8px 0 16px;">
       <div style="display:flex;align-items:baseline;gap:12px;">
         <div style="font-size:56px;font-weight:300;line-height:1;">${sc.score}</div>
         <div style="font-size:15px;font-weight:700;letter-spacing:2px;color:${b.color};">${b.label}</div>
