@@ -363,8 +363,9 @@ html.oura .sensor-modal button { border-radius: 999px; font-weight: 600; letter-
 html.oura .sensor-modal .btn-skip { border: none; background: rgba(255,255,255,.08); }
 html.oura #update-banner { background: linear-gradient(90deg,#3a4f7a,#5a4a8c) !important; }
 html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !important; }
+.hiit-score .hiit-score-detail{display:none}.hiit-score.open .hiit-score-detail{display:block}
 </style>
-<script>const APP_BUILD = '2026-12-19T07:22:35Z';</script>
+<script>const APP_BUILD = '2026-12-19T07:33:35Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -3213,6 +3214,9 @@ function buildSessionSummary(combined, type) {
     if (combined.variant) summary.variant = combined.variant;
     if (combined.loads) summary.loads = combined.loads;
     if (combined.analysis.recovery && combined.analysis.recovery.drop != null) summary.hrRecovery = combined.analysis.recovery.drop;
+    const cardio = hiitCardioStats(combined);
+    if (cardio) summary.cardio = cardio;
+    summary.qV = SCORE_VERSION;
     return summary;
   } else if (type === 'swim') {
     if (!combined.analysis || !combined.analysis.swimSegments || !combined.analysis.swimSegments.length) return null;
@@ -3525,7 +3529,7 @@ async function backfillHiitSummaries() {
     });
     const needTimes = e => e.summary && e.summary.repsByEx && !e.summary.repTimes && refs.has(e.filename);
     log(`Lièvre : ${[...refs].filter(f => { const e = readIndex().find(x => x.filename === f); return e && !e.summary.repTimes; }).length} séance(s) de référence à recalculer`);
-    const todo = readIndex().filter(e => e.savedToGithub && (e.type === 'hiit' ? !(e.summary && e.summary.repsByEx && e.summary.repAlgo === REP_ALGO_VERSION) || needTimes(e) : e.type === 'swim' ? !(e.summary && e.summary.ccV === CC_KPI_VERSION && e.summary.swimAlgo === SWIM_ALGO_VERSION) : false));
+    const todo = readIndex().filter(e => e.savedToGithub && (e.type === 'hiit' ? !(e.summary && e.summary.repsByEx && e.summary.repAlgo === REP_ALGO_VERSION) || needTimes(e) || (e.date >= HR_EXCLUDED_BEFORE && !(e.summary && e.summary.qV === SCORE_VERSION)) : e.type === 'swim' ? !(e.summary && e.summary.ccV === CC_KPI_VERSION && e.summary.swimAlgo === SWIM_ALGO_VERSION) : false));
     for (const entry of todo) {
       try {
         const combined = await fetchSessionFile(entry.filename, token);
@@ -4933,6 +4937,113 @@ function hiitZoneOpts(combined) {
   return { window: { startS: start, endS: end != null ? end : Infinity }, scope: 'du circuit', focus: 'high' };
 }
 
+// ======= (19/12) Score de séance 0-100, façon Oura =======
+// Calculé contre la propre référence de Vincent (médiane de ses 8 dernières séances du même
+// programme) : séance dans la moyenne ≈ 75, record ≈ 90+. Performance pure : la forme du jour
+// n'entre pas dans le calcul. Chaque contributeur a besoin d'au moins 3 séances de référence ;
+// un contributeur sans référence est ignoré et les poids restants sont renormalisés.
+const SCORE_VERSION = 1;          // à incrémenter si le résumé cardio change → complément des anciennes séances
+const SCORE_REF_N = 8, SCORE_REF_MIN = 3;
+const SCORE_W = { volume: .35, cardio: .30, tenue: .15, recup: .10, sprint: .10 };
+function hiitCardioStats(combined) {
+  if (!combined || combined.hrExcluded || combined.noSensor) return null;
+  if (sessionDayStr(combined) < HR_EXCLUDED_BEFORE) return null;
+  const w = hiitZoneOpts(combined).window;
+  const pts = hrTimeline(combined).filter(p => !w || (p.t >= w.startS && p.t <= w.endS));
+  if (pts.length < 120) return null;
+  const hrMax = getHrMax();
+  const z45 = pts.filter(p => p.hr >= 0.8 * hrMax).length / pts.length;
+  const avgPct = pts.reduce((a, p) => a + p.hr, 0) / pts.length / hrMax;
+  return { z45: Math.round(z45 * 1000) / 1000, avgPct: Math.round(avgPct * 1000) / 1000 };
+}
+const scoreClamp = v => Math.max(0, Math.min(100, v));
+function scoreRef(vals) { const v = vals.filter(x => x != null && isFinite(x)).slice(-SCORE_REF_N); return v.length >= SCORE_REF_MIN ? median(v) : null; }
+// Travail d'un exercice sur la séance : reps des 4 tours × charge (si chargé), pour qu'un passage
+// à une charge plus lourde avec un peu moins de reps ne soit pas pénalisé.
+function scoreExWork(sum, ex) {
+  const r = sum.repsByEx && sum.repsByEx[ex];
+  if (!r || Object.keys(r).length < 4) return null;
+  const tot = Object.values(r).reduce((a, b) => a + b, 0);
+  if (!(tot > 0)) return null;
+  const load = sessionLoadFor(sum.loads, ex);
+  return tot * (load > 0 ? load : 1);
+}
+function scoreTenue(sum) {
+  let a = 0, b = 0;
+  for (const ex in (sum.repsByEx || {})) {
+    const r = sum.repsByEx[ex];
+    if ([1, 2, 3, 4].some(k => r[k] == null)) continue;
+    a += r[1] + r[2]; b += r[3] + r[4];
+  }
+  return a >= 20 ? b / a : null;
+}
+function scoreSprint(sum) {
+  const sp = sum.sprints; if (!sp) return null;
+  const ks = Object.keys(sp); if (ks.length < 4) return null;
+  return { d: ks.reduce((a, k) => a + (sp[k].d || 0), 0), lv: ks.sort().map(k => sp[k].l).join('/') };
+}
+function computeHiitScore(cur, history) {
+  if (!cur || !cur.repsByEx) return null;
+  const past = history.map(e => e.summary).filter(Boolean);
+  const c = {};
+  // Volume : écart moyen par exercice vs sa référence, borné à ±30 % (un exercice mal compté ne
+  // fait pas s'effondrer ou s'envoler le score).
+  const devs = [];
+  for (const ex in cur.repsByEx) {
+    const now = scoreExWork(cur, ex); if (now == null) continue;
+    const ref = scoreRef(history.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex)));
+    if (ref) devs.push(Math.max(-.3, Math.min(.3, now / ref - 1)));
+  }
+  const totalReps = Object.values(cur.repsByEx).reduce((a, r) => a + Object.values(r).reduce((x, y) => x + y, 0), 0);
+  if (devs.length) { const d = devs.reduce((a, b) => a + b, 0) / devs.length; c.volume = { s: scoreClamp(75 + 150 * d), v: `${totalReps} reps` }; }
+  if (cur.cardio) {
+    const r45 = scoreRef(past.map(p => p.cardio && p.cardio.z45)), rAvg = scoreRef(past.map(p => p.cardio && p.cardio.avgPct));
+    if (r45 != null && rAvg) c.cardio = { s: scoreClamp((75 + 150 * (cur.cardio.z45 - r45) + 75 + 400 * (cur.cardio.avgPct / rAvg - 1)) / 2), v: `${Math.round(100 * cur.cardio.z45)} % en Z4-Z5` };
+  }
+  const t = scoreTenue(cur), rt = scoreRef(past.map(scoreTenue));
+  if (t != null && rt != null) c.tenue = { s: scoreClamp(75 + 150 * (t - rt)), v: `${Math.round(100 * t)} %` };
+  if (cur.hrRecovery != null) {
+    const rr = scoreRef(past.map(p => p.hrRecovery));
+    if (rr != null) c.recup = { s: scoreClamp(75 + 1.5 * (cur.hrRecovery - rr)), v: `−${cur.hrRecovery} bpm` };
+  }
+  const sp = scoreSprint(cur);
+  if (sp) {
+    const rs = scoreRef(past.map(scoreSprint).filter(x => x && x.lv === sp.lv).map(x => x.d));
+    if (rs) c.sprint = { s: scoreClamp(75 + 150 * Math.max(-.3, Math.min(.3, sp.d / rs - 1))), v: `${sp.d} m` };
+  }
+  if (!c.volume) return null;
+  let sw = 0, acc = 0;
+  for (const k in c) { sw += SCORE_W[k]; acc += SCORE_W[k] * c[k].s; }
+  return { score: Math.round(acc / sw), c };
+}
+function scoreBand(s) {
+  return s >= 85 ? { label: 'OPTIMALE', color: '#5bb8ea', head: 'Quelle séance !' }
+    : s >= 70 ? { label: 'BONNE', color: '#a6dccb', head: 'Belle séance' }
+    : s >= 60 ? { label: 'CORRECTE', color: '#ecd09a', head: 'Séance correcte' }
+    : { label: 'EN DESSOUS', color: '#eea597', head: 'Séance en dessous de tes habitudes' };
+}
+function renderHiitScoreHtml(combined, history) {
+  if (combined.noSensor || !combined.analysis) return '';
+  let sc = null;
+  try { sc = computeHiitScore(buildSessionSummary(combined, 'hiit'), history); } catch (e) { logError('Score de séance', e); }
+  if (!sc) return '';
+  const b = scoreBand(sc.score);
+  const names = { volume: 'Volume', cardio: 'Intensité cardio', tenue: 'Tenue R1 → R4', recup: 'Récupération', sprint: 'Sprint elliptique' };
+  const rows = Object.keys(SCORE_W).filter(k => sc.c[k]).map(k => `
+      <div style="margin:14px 0 0;">
+        <div style="display:flex;justify-content:space-between;font-size:15px;"><span>${names[k]}</span><span>${sc.c[k].v}</span></div>
+        <div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);margin-top:7px;"><div style="height:100%;width:${Math.round(sc.c[k].s)}%;border-radius:3px;background:var(--text);"></div></div>
+      </div>`).join('');
+  return `<div class="hiit-score" onclick="this.classList.toggle('open')" style="cursor:pointer;padding:18px 18px 16px;border-radius:22px;background:linear-gradient(160deg,#22384a,#161d27 70%);margin:8px 0 16px;">
+      <div style="display:flex;align-items:baseline;gap:12px;">
+        <div style="font-size:56px;font-weight:300;line-height:1;">${sc.score}</div>
+        <div style="font-size:15px;font-weight:700;letter-spacing:2px;color:${b.color};">${b.label}</div>
+      </div>
+      <div style="font-size:21px;font-family:Georgia,'Times New Roman',serif;margin-top:10px;">${b.head}</div>
+      <div class="hiit-score-detail">${rows}</div>
+    </div>`;
+}
+
 // Bump only when the counting algorithm itself actually changes — this governs
 // whether a past session's cached results get reused or recomputed on reopen.
 // NOT bumped currently: the low/asymmetric-amplitude rowing bug found on 30/09
@@ -5017,6 +5128,7 @@ function showSessionResultsModal(combined, filename) {
     box.innerHTML = `
       ${hiitNavHeaderHtml(box._hc)}
       ${combined.variant ? `<p style="font-size:12px;color:var(--accent);text-align:center;margin-bottom:6px;">Programme ${combined.programLabel || combined.variant}</p>` : ''}
+      ${renderHiitScoreHtml(combined, hist)}
       <div style="margin-bottom:16px;">${repsHtml}</div>
       ${recHtml ? `<div style="margin-bottom:16px;">${recHtml}</div>` : ''}
       ${zonesHtml ? `<div style="margin-bottom:16px;">${zonesHtml}</div>` : ''}
