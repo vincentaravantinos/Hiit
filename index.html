@@ -364,8 +364,30 @@ html.oura .sensor-modal .btn-skip { border: none; background: rgba(255,255,255,.
 html.oura #update-banner { background: linear-gradient(90deg,#3a4f7a,#5a4a8c) !important; }
 html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !important; }
 .hiit-score .hiit-score-detail{display:none}.hiit-score.open .hiit-score-detail{display:block}
+.oura-h2{font-size:21px;font-weight:400;margin:22px 2px 12px;color:var(--text)}
+.oura-card{background:rgba(255,255,255,.055);border-radius:22px;padding:16px 16px 14px;margin-bottom:10px;text-align:left}
+.oura-card-title{display:flex;justify-content:space-between;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:rgba(214,222,236,.68);margin-bottom:10px}
+.oura-big{font-size:34px;font-weight:300;line-height:1.1;color:var(--text)}
+.oura-unit{font-size:17px;font-weight:400}
+.oura-sub{font-size:13px;color:rgba(214,222,236,.68);margin-top:4px}
+.oura-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.oura-grid .oura-card{margin-bottom:0}
+.oura-tile .oura-card-title{min-height:30px;align-items:flex-end}
+.oura-tbl{width:100%;border-collapse:collapse;font-size:15px}
+.oura-tbl th{font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:rgba(214,222,236,.55);text-align:left;padding:0 0 6px}
+.oura-tbl td{padding:7px 0;border-top:1px solid rgba(255,255,255,.06)}
+.oura-tbl tr.oura-trend td{border-top:none}
+.oura-tbl th:not(:first-child),.oura-tbl td:not(:first-child){text-align:center;width:34px}
+.oura-tbl th:last-child,.oura-tbl td:last-child{width:46px;text-align:right}
+.oura-tbl tr.oura-trend td{text-align:left}
+.oura-tbl-note{color:rgba(214,222,236,.55);font-size:11px}
+.oura-zone{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:14px}
+.oura-zone-bar{flex:0 0 32%;height:10px}
+.oura-zone-bar div{height:100%;border-radius:5px}
+.oura-zone-name{flex:0 0 38px;color:var(--text)}
+.oura-zone-val{color:rgba(214,222,236,.68)}
 </style>
-<script>const APP_BUILD = '2026-12-19T07:33:35Z';</script>
+<script>const APP_BUILD = '2026-12-19T07:51:29Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -4689,9 +4711,9 @@ function renderSprintsHtml(combined, history) {
   if (!now || !Object.keys(now).length) return '';
   const past = (history || []).filter(e => e.summary && e.summary.sprints).map(e => e.summary.sprints);
   const lvls = [...new Set(Object.values(now).map(s => s.l).filter(v => v != null))];
-  let html = '<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:6px;">';
-  html += '<tr style="color:var(--muted);text-align:left;"><th style="padding:4px 0;">Sprint elliptique</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>';
-  html += `<tr><td style="padding:4px 0;">Distance (m)${lvls.length ? ` <span style="color:var(--muted);font-size:11px;">niv. ${lvls.join('/')}</span>` : ''}</td>`;
+  let html = '<table class="oura-tbl">';
+  html += '<tr><th>Distance</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>';
+  html += `<tr><td>Mètres${lvls.length ? ` <span class="oura-tbl-note">niv. ${lvls.join('/')}</span>` : ''}</td>`;
   let total = 0, n = 0;
   for (let r = 1; r <= 4; r++) {
     const s = now[r];
@@ -4704,7 +4726,7 @@ function renderSprintsHtml(combined, history) {
   const pastTotals = past.map(p => Object.keys(p).length === n && sameLvl(p) ? Object.values(p).reduce((a, s) => a + s.d, 0) : null);
   const ct = compareColor(total, pastTotals, 8);
   html += `<td style="font-weight:bold;${ct ? `color:${ct.color};` : ''}">${total}</td></tr></table>`;
-  return html;
+  return ouraCard('Sprint elliptique', html);
 }
 
 const PROGRESSION_REPS = 15;     // reps à chaque tour...
@@ -4792,7 +4814,7 @@ function renderProgressionHtml(results, combined, history) {
     }
   }
   if (!msgs.length) return '';
-  return `<div style="padding:10px 12px;border-radius:10px;background:#27ae60;color:#fff;font-size:13px;margin-bottom:12px;">${msgs.map(m => '💪 ' + m).join('<br>')}</div>`;
+  return `<div style="color:#9ad8b0;font-size:13px;line-height:1.5;margin-bottom:10px;">${msgs.map(m => '💪 ' + m).join('<br>')}</div>`;
 }
 
 function getHiitHistory(currentFilename, variantTag) {
@@ -4857,14 +4879,14 @@ function renderRepsResultsHtml(results, history = [], combined = {}) {
   let anyColor = false;
   const trend = {};
   trendMessages(results, combined, history).forEach(m => trend[m.name] = m.text);
-  let html = '<table style="width:100%;border-collapse:collapse;font-size:13px;">';
-  html += '<tr style="color:var(--muted);text-align:left;"><th style="padding:4px 0;">Exercice</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>';
+  let html = '<table class="oura-tbl">';
+  html += '<tr><th>Exercice</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th><th>Total</th></tr>';
   for (const name in byExercise) {
     const byRound = {}, totRound = {}, ampRound = {};
     byExercise[name].forEach(r => { byRound[r.round] = r.reps; if (r.repsTotal != null) { totRound[r.round] = r.repsTotal; ampRound[r.round] = r.ampCm; } });
     const loadNow = sessionLoadFor(combined.loads, name);
     const past = sameLoadHistory(history, name, combined.loads).map(e => e.summary.repsByEx);
-    html += `<tr><td style="padding:4px 0;">${name}${loadNow != null ? ` <span style="color:var(--muted);font-size:11px;">${loadNow} kg</span>` : ''}</td>`;
+    html += `<tr><td>${name}${loadNow != null ? ` <span class="oura-tbl-note">${loadNow} kg</span>` : ''}</td>`;
     for (let r=1; r<=4; r++) {
       const v = byRound[r];
       if (v === undefined) { html += '<td>—</td>'; continue; }
@@ -4876,7 +4898,7 @@ function renderRepsResultsHtml(results, history = [], combined = {}) {
     const pastTotals = past.map(p => p[name] && Object.keys(p[name]).length === Object.keys(byRound).length ? Object.values(p[name]).reduce((a,b) => a+b, 0) : null);
     const ct = compareLast(total, pastTotals);
     html += `<td style="font-weight:bold;${ct ? `color:${ct.color};` : ''}">${total}</td></tr>`;
-    if (trend[name]) html += `<tr><td colspan="6" style="padding:0 0 6px;color:#2ecc71;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;">💪 ${trend[name]}</td></tr>`;
+    if (trend[name]) html += `<tr class="oura-trend"><td colspan="6" style="padding:0 0 8px;color:#2ecc71;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;">💪 ${trend[name]}</td></tr>`;
   }
   html += '</table>';
   return html;
@@ -4919,15 +4941,9 @@ function renderRecoveryHtml(combined, filename) {
   if (rec.drop == null) return `<div style="font-size:13px;color:var(--muted);">Récupération : ${rec.error}</div>`;
   const past = getHiitHistory(filename, combined.variant || null).map(e => e.summary.hrRecovery).filter(v => v != null);
   const c = compareColor(rec.drop, past, 3);
-  const bg = !c ? '#555' : c.state === 'up' ? '#27ae60' : c.state === 'down' ? '#c0392b' : '#f2ede6';
-  const fg = c && c.state === 'same' ? '#111' : '#fff';
-  const line2 = c
-    ? `${rec.drop - c.ref >= 0 ? '+' : '−'}${Math.abs(Math.round(rec.drop - c.ref))} bpm vs médiane des 3 dernières (${Math.round(c.ref)} bpm)`
-    : `Référence ${Math.min(past.length, 2) + 1}/3 — comparaison à partir de la 4ᵉ séance`;
-  return `<div style="padding:12px;border-radius:12px;background:${bg};color:${fg};text-align:center;">
-    <div style="font-size:13px;opacity:.85;">Récupération en 1 min (${rec.peak} → ${rec.end} bpm)</div>
-    <div style="font-size:30px;font-weight:900;margin:2px 0;">−${rec.drop} bpm</div>
-    <div style="font-size:12px;opacity:.9;">${line2}</div></div>`;
+  const col = c ? c.color : 'var(--text)';
+  const sub = `${rec.peak} → ${rec.end} bpm${c ? ` · médiane ${Math.round(c.ref)} bpm` : ''}`;
+  return ouraCard('Récupération en 1 min', `<div class="oura-big" style="color:${col};">−${rec.drop}<span class="oura-unit"> bpm</span></div><div class="oura-sub">${sub}</div>`);
 }
 
 function hiitZoneOpts(combined) {
@@ -5014,13 +5030,61 @@ function computeHiitScore(cur, history) {
   if (!c.volume) return null;
   let sw = 0, acc = 0;
   for (const k in c) { sw += SCORE_W[k]; acc += SCORE_W[k] * c[k].s; }
-  return { score: Math.round(acc / sw), c };
+  for (const k in c) c[k].s = scoreRescale(c[k].s);
+  return { score: Math.round(scoreRescale(acc / sw)), c };
+}
+// (19/12) Ré-étalonnage : avec la seule médiane, aucune séance ne dépassait 85. Séance dans la
+// moyenne → 78, nette au-dessus → 85+, et 90 reste exceptionnel (compression au-delà de 88).
+function scoreRescale(raw) {
+  let v = 78 + 1.6 * (raw - 75);
+  if (v > 88) v = 88 + (v - 88) * 0.4;
+  return scoreClamp(v);
 }
 function scoreBand(s) {
   return s >= 85 ? { label: 'OPTIMALE', color: '#5bb8ea', head: 'Quelle séance !' }
     : s >= 70 ? { label: 'BONNE', color: '#a6dccb', head: 'Belle séance' }
     : s >= 60 ? { label: 'CORRECTE', color: '#ecd09a', head: 'Séance correcte' }
     : { label: 'EN DESSOUS', color: '#eea597', head: 'Séance en dessous de tes habitudes' };
+}
+function ouraCard(title, inner, right = '') {
+  return `<div class="oura-card"><div class="oura-card-title"><span>${title}</span>${right ? `<span class="oura-card-right">${right}</span>` : ''}</div>${inner}</div>`;
+}
+function ouraTile(title, value, unit = '', sub = '') {
+  return `<div class="oura-card oura-tile"><div class="oura-card-title">${title}</div><div class="oura-big">${value}${unit ? `<span class="oura-unit"> ${unit}</span>` : ''}</div>${sub ? `<div class="oura-sub">${sub}</div>` : ''}</div>`;
+}
+function hiitCircuitHr(combined) {
+  if (!combined || combined.hrExcluded || combined.noSensor) return null;
+  const w = hiitZoneOpts(combined).window;
+  const v = hrTimeline(combined).filter(p => !w || (p.t >= w.startS && p.t <= w.endS)).map(p => p.hr);
+  if (v.length < 60) return null;
+  return { avg: Math.round(v.reduce((a, b) => a + b, 0) / v.length), max: Math.max(...v) };
+}
+function renderHiitKeyMetricsHtml(combined, results) {
+  const tiles = [];
+  if (results && results.length && !combined.noSensor) tiles.push(ouraTile('Reps totales', results.reduce((a, r) => a + r.reps, 0)));
+  const sp = combined.elliptical && combined.elliptical.sprints;
+  if (sp && Object.keys(sp).length) tiles.push(ouraTile('Sprints', Object.values(sp).reduce((a, s) => a + (s.d || 0), 0), 'm'));
+  const card = hiitCardioStats(combined);
+  if (card) tiles.push(ouraTile('Zones 4-5', Math.round(100 * card.z45), '%'));
+  const hr = hiitCircuitHr(combined);
+  if (hr) tiles.push(ouraTile('FC moyenne', hr.avg, 'bpm', `Max. ${hr.max} bpm`));
+  if (!tiles.length) return '';
+  return `<div class="oura-h2">Métriques clés</div><div class="oura-grid">${tiles.join('')}</div>`;
+}
+function renderHrZonesOuraHtml(combined) {
+  if (combined.hrExcluded || combined.noSensor) return '';
+  const w = hiitZoneOpts(combined).window;
+  const pts = hrTimeline(combined).filter(p => !w || (p.t >= w.startS && p.t <= w.endS));
+  if (pts.length < 2) return '';
+  const hrMax = getHrMax();
+  const dt = (pts[pts.length - 1].t - pts[0].t) / (pts.length - 1);
+  const counts = HR_ZONES.map(() => 0); let below = 0;
+  pts.forEach(p => { const r = p.hr / hrMax; if (r < HR_ZONES[0].lo) { below++; return; } let i = HR_ZONES.findIndex(z => r >= z.lo && r < z.hi); if (i < 0) i = HR_ZONES.length - 1; counts[i]++; });
+  const rows = HR_ZONES.map((z, i) => ({ name: z.name, color: z.color, n: counts[i] })).reverse();
+  if (below) rows.push({ name: '< Z1', color: '#24313d', n: below });
+  const maxN = Math.max(...rows.map(r => r.n), 1);
+  const body = rows.map(r => `<div class="oura-zone"><div class="oura-zone-bar"><div style="width:${Math.max(4, Math.round(100 * r.n / maxN))}%;background:${r.color};"></div></div><span class="oura-zone-name">${r.name}</span><span class="oura-zone-val">${fmtMinSec(r.n * dt)} · ${Math.round(100 * r.n / pts.length)} %</span></div>`).join('');
+  return ouraCard('Zones de fréquence cardiaque', body);
 }
 function renderHiitScoreHtml(combined, history) {
   if (combined.noSensor || !combined.analysis) return '';
@@ -5106,7 +5170,7 @@ function showSessionResultsModal(combined, filename) {
   modal.style.display = 'flex';
   const box = document.createElement('div');
   box.className = 'sensor-modal';
-  box.style.cssText = 'max-width:360px;max-height:85vh;overflow-y:auto;text-align:left;';
+  box.style.cssText = 'max-width:360px;max-height:85vh;overflow-y:auto;text-align:left;padding:20px 14px;';
   modal.appendChild(box);
   document.body.appendChild(modal);
 
@@ -5120,19 +5184,22 @@ function showSessionResultsModal(combined, filename) {
     if (prevHr) { hrOpts.prev = prevHr.curve; hrOpts.prevLabel = prevHr.label; }
     const hrHtml = combined.hrExcluded ? '<p style="color:var(--muted);font-size:13px;">FC non représentative (capteur mal placé) — supprimée.</p>' : renderHrChartSvg(combined.hr ? combined.hr.samples : null, hrOpts);
     const hist = getHiitHistory(filename, combined.variant || null);
-    const repsHtml = renderSprintsHtml(combined, hist) + (combined.noSensor
+    const repsHtml = (combined.noSensor
       ? '<p style="color:var(--muted);font-size:13px;">Séance sans capteur Polar : pas de comptage des reps ni de FC.</p>'
-      : renderProgressionHtml(results, combined, hist) + renderRepsResultsHtml(results, hist, combined));
+      : ouraCard('Répétitions', renderProgressionHtml(results, combined, hist) + renderRepsResultsHtml(results, hist, combined))) + renderSprintsHtml(combined, hist);
     const recHtml = renderRecoveryHtml(combined, filename);
-    const zonesHtml = renderHrZonesHtml(combined, null, hiitZoneOpts(combined));
+    const zonesHtml = renderHrZonesOuraHtml(combined);
+    const chr = hiitCircuitHr(combined);
     box.innerHTML = `
       ${hiitNavHeaderHtml(box._hc)}
       ${combined.variant ? `<p style="font-size:12px;color:var(--accent);text-align:center;margin-bottom:6px;">Programme ${combined.programLabel || combined.variant}</p>` : ''}
       ${renderHiitScoreHtml(combined, hist)}
-      <div style="margin-bottom:16px;">${repsHtml}</div>
-      ${recHtml ? `<div style="margin-bottom:16px;">${recHtml}</div>` : ''}
-      ${zonesHtml ? `<div style="margin-bottom:16px;">${zonesHtml}</div>` : ''}
-      <div class="hrc-wrap" style="margin-bottom:16px;">${hrHtml}</div>
+      ${renderHiitKeyMetricsHtml(combined, results)}
+      <div class="oura-h2">En détail</div>
+      ${repsHtml}
+      ${recHtml}
+      ${zonesHtml}
+      <div class="oura-card"><div class="oura-card-title">Fréquence cardiaque</div>${chr ? `<div class="oura-big">${chr.avg}<span class="oura-unit"> bpm</span></div><div class="oura-sub" style="margin-bottom:10px;">Moyenne du circuit · max. ${chr.max} bpm</div>` : ''}<div class="hrc-wrap">${hrHtml}</div></div>
       <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button><button onclick="sessionModalDelete(this)" style="display:block;width:auto;margin:10px auto 0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer">Supprimer cette séance</button>`;
   }
   box._hc = { combined, kind: 'hiit', filename, openedAt: Date.now() };
