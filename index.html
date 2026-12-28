@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T17:50:36Z';</script>
+<script>const APP_BUILD = '2026-12-28T17:52:16Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -4975,9 +4975,15 @@ const SCORE_VERSION = 1;          // à incrémenter si le résumé cardio chang
 // score est donné dès la 2e séance du même programme (comparaison plus grossière, assumée).
 const SCORE_REF_N = 8, SCORE_REF_MIN = 3, SCORE_REF_MIN_VARIANT = 1;
 // (28/12) Sans séance de référence du même déplacement, on compare aux séances maison : mieux vaut
-// une comparaison imparfaite que rien. Pour les reps, seulement les exercices identiques et placés
-// pareil (pas les squats : juste avant le repos à l'hôtel, ils durent plus longtemps).
-const SCORE_HOME_REPS_EX = ['Pompes déclinées', 'Rowing élastique'];
+// une comparaison imparfaite que rien. Pour les reps, seulement les exercices identiques, et tous
+// coupés au même instant (REP_END_MAX_S, juste après « Prochainement ») : un exercice placé avant
+// le repos ne gagne pas de reps, et les séances d'avant le 19/12 (comptées jusqu'à 28 s) non plus.
+const SCORE_HOME_REPS_EX = ['Pompes déclinées', 'Rowing élastique', 'Squats élastique'];
+function scoreRepsCut(n, times) {
+  if (!times || !(n > 1) || !(times[1] > REP_END_MAX_S) || !(times[1] > times[0])) return n;
+  const step = (times[1] - times[0]) / (n - 1);
+  return Math.max(1, Math.min(n, Math.floor((REP_END_MAX_S - times[0]) / step + 1e-6) + 1));
+}
 const SCORE_W = { volume: .35, cardio: .30, tenue: .15, recup: .10, sprint: .10 };
 function hiitCardioStats(combined) {
   if (!combined || combined.hrExcluded || combined.noSensor) return null;
@@ -4994,13 +5000,14 @@ const scoreClamp = v => Math.max(0, Math.min(100, v));
 function scoreRef(vals, min = SCORE_REF_MIN) { const v = vals.filter(x => x != null && isFinite(x)).slice(-SCORE_REF_N); return v.length >= min ? median(v) : null; }
 // Travail d'un exercice sur la séance : reps des 4 tours × charge (si chargé), pour qu'un passage
 // à une charge plus lourde avec un peu moins de reps ne soit pas pénalisé.
-function scoreExWork(sum, ex, noLoad) {
+function scoreExWork(sum, ex, trip) {
   const r = sum.repsByEx && sum.repsByEx[ex];
   if (!r || Object.keys(r).length < 4) return null;
-  const tot = Object.values(r).reduce((a, b) => a + b, 0);
+  const times = trip && sum.repTimes && sum.repTimes[ex] || {};
+  const tot = Object.keys(r).reduce((a, k) => a + scoreRepsCut(r[k], times[k]), 0);
   if (!(tot > 0)) return null;
   // En déplacement, la charge enregistrée est celle de la maison (champ masqué) : on l'ignore.
-  const load = sum.variant || noLoad ? null : sessionLoadFor(sum.loads, ex);
+  const load = trip ? null : sessionLoadFor(sum.loads, ex);
   return tot * (load > 0 ? load : 1);
 }
 function scoreTenue(sum) {
@@ -5030,10 +5037,10 @@ function computeHiitScore(cur, history, home = []) {
   // fait pas s'effondrer ou s'envoler le score).
   const devs = [];
   for (const ex in cur.repsByEx) {
-    const now = scoreExWork(cur, ex); if (now == null) continue;
-    const work = (hist, noLoad) => hist.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex, noLoad));
+    const now = scoreExWork(cur, ex, !!cur.variant); if (now == null) continue;
+    const work = hist => hist.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex, !!cur.variant));
     let ref = scoreRef(work(history), cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN);
-    if (ref == null && cur.variant && SCORE_HOME_REPS_EX.includes(ex)) ref = scoreRef(work(home, true));
+    if (ref == null && cur.variant && SCORE_HOME_REPS_EX.includes(ex)) ref = scoreRef(work(home));
     if (ref) devs.push(Math.max(-.3, Math.min(.3, now / ref - 1)));
   }
   const totalReps = Object.values(cur.repsByEx).reduce((a, r) => a + Object.values(r).reduce((x, y) => x + y, 0), 0);
