@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T18:08:41Z';</script>
+<script>const APP_BUILD = '2026-12-28T18:18:19Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -670,7 +670,7 @@ function sessionDayStr(c){return ds(new Date(sessionStartMs(c)));}
 const getEntry=dstr=>workouts.find(w=>w.date===dstr);
 const hasEntry=dstr=>!!getEntry(dstr);
 const hasTrainedToday=()=>hasEntry(todayStr());
-function logWorkout(type,silent=false,dstr=null){const t=dstr||todayStr();if(hasEntry(t))return;workouts.unshift({date:t,type});workouts.sort((a,b)=>b.date.localeCompare(a.date));S.set(KEYS.workouts,workouts);if(!silent)showToast(type==='I'?'Séance Intense enregistrée ✓':'Séance Récup enregistrée ✓');renderDashboard();}
+function logWorkout(type,silent=false,dstr=null){const t=dstr||todayStr(),cur=getEntry(t);if(cur&&!(type==='I'&&cur.type==='R'))return;/* 28/12 : un HIIT après une Récup (nage) fait passer la journée en Intense */if(cur)cur.type='I';else workouts.unshift({date:t,type});workouts.sort((a,b)=>b.date.localeCompare(a.date));S.set(KEYS.workouts,workouts);if(!silent)showToast(type==='I'?'Séance Intense enregistrée ✓':'Séance Récup enregistrée ✓');renderDashboard();}
 // Cycle au toucher : vide → Intense → Récup → (aujourd'hui seulement) Malade → vide.
 function toggleDay(dstr){const cur=getEntry(dstr),isToday=dstr===todayStr();
   if(!cur&&isToday&&sickDays.includes(dstr)){sickDays=sickDays.filter(s=>s!==dstr);S.set(SICK_KEY,sickDays);showToast('Jour malade retiré');renderDashboard();return;}
@@ -3356,35 +3356,49 @@ function openDay(dstr, histEntries, entry, hcEx) {
     if (!d.hist.length) { showHcExDetail(d.other[0]); return; }
     if (d.hist[0].savedToGithub && localStorage.getItem('hiitGithubToken')) { openHistoryEntry(d.hist[0]); return; }
   }
-  showDayActionMenu(dstr, histEntries, entry, hcEx);
+  showDayActionMenu(dstr, d.hist, entry, d.other);
 }
-// Actions rares, tout en bas du bilan. Le type (Intense/Récup) vaut pour la journée entière : il
-// n'est proposé ici que si la séance est la seule activité du jour (sinon il reste dans le menu).
+// Actions rares, tout en bas du bilan. Chaque séance a son type (Intense/Récup) ; la journée compte
+// en Intense dès qu'une de ses séances l'est. Séance seule ce jour-là : son type = celui du Suivi.
+const SESSION_CLS_LS = 'hiitSessionCls';   // { fichier de séance ou id Oura : 'I' | 'R' }
+function sessionClsMap() { try { return JSON.parse(localStorage.getItem(SESSION_CLS_LS) || '{}'); } catch (e) { return {}; } }
+function dayTypes(dstr) {
+  const d = dayActivities(dstr), w = getEntry(dstr), m = sessionClsMap(), t = {};
+  const put = (k, natural) => { t[k] = !w ? null : d.n === 1 ? w.type : m[k] || (w.type === 'R' ? 'R' : natural); };
+  d.hist.forEach(e => put(e.filename, e.type === 'swim' ? 'R' : e.type === 'free' ? (e.summary && e.summary.classification) || 'I' : 'I'));
+  d.other.forEach(e => put(e.id, 'I'));
+  return t;
+}
 const FOOT_LINK_CSS = 'width:auto;margin:0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer';
-function dayTypeLabel(dstr) { const w = getEntry(dstr); return !w ? 'Ajouter au suivi' : w.type === 'I' ? 'Passer en Récup' : 'Passer en Intense'; }
-function dayTypeToggle(btn, dstr) {
-  const w = getEntry(dstr);
-  if (w) w.type = w.type === 'I' ? 'R' : 'I'; else workouts.push({ date: dstr, type: 'I' });
+function dayTypeLabel(t) { return !t ? 'Ajouter au suivi' : t === 'I' ? 'Passer en Récup' : 'Passer en Intense'; }
+function dayTypeToggle(btn, dstr, key) {
+  const types = dayTypes(dstr), was = types[key], t = was === 'I' ? 'R' : 'I';
+  types[key] = t;
+  const m = sessionClsMap();
+  for (const k in types) if (types[k]) m[k] = types[k];
+  localStorage.setItem(SESSION_CLS_LS, JSON.stringify(m));
+  const day = Object.values(types).includes('I') ? 'I' : 'R', w = getEntry(dstr);
+  if (w) w.type = day; else workouts.push({ date: dstr, type: day });
   workouts.sort((a, b) => b.date.localeCompare(a.date));
   S.set(KEYS.workouts, workouts);
   renderDashboard();
-  const t = getEntry(dstr).type;
-  showToast(!w ? 'Intense ajouté ✓' : t === 'I' ? 'Passé en Intense' : 'Passé en Récup');
+  showToast(!was ? 'Intense ajouté ✓' : t === 'I' ? 'Passé en Intense' : 'Passé en Récup');
   const box = btn.closest('.sensor-modal'), cls = box.querySelector('.day-cls');
-  btn.textContent = dayTypeLabel(dstr);
+  btn.textContent = dayTypeLabel(t);
   if (cls) cls.textContent = dayClsText(t);
   const rm = box.querySelector('.day-rm'); if (rm) rm.style.display = '';
 }
 function dayClsText(t) { return 'Classée ' + (t === 'I' ? '🔥 Intense' : t === 'R' ? '🌿 Récup' : '—'); }
-function dayTypeBtnHtml(dstr) {
-  return dstr && dayActivities(dstr).n === 1 ? `<button onclick="dayTypeToggle(this,'${dstr}')" style="${FOOT_LINK_CSS}">${dayTypeLabel(dstr)}</button>` : '';
+function dayTypeBtnHtml(dstr, key) {
+  const t = dstr ? dayTypes(dstr) : {};
+  return key in t ? `<button onclick="dayTypeToggle(this,'${dstr}','${key}')" style="${FOOT_LINK_CSS}">${dayTypeLabel(t[key])}</button>` : '';
 }
 function historyDay(filename) {
   if (!filename) return null;
   try { const e = JSON.parse(localStorage.getItem(HISTORY_INDEX_KEY) || '[]').find(x => x.filename === filename); return e ? e.date : null; } catch (err) { return null; }
 }
 function sessionFooterHtml(filename) {
-  return `<div style="display:flex;justify-content:center;gap:20px;margin-top:10px;">${dayTypeBtnHtml(historyDay(filename))}<button onclick="sessionModalDelete(this)" style="${FOOT_LINK_CSS}">Supprimer cette séance</button></div>`;
+  return `<div style="display:flex;justify-content:center;gap:20px;margin-top:10px;">${dayTypeBtnHtml(historyDay(filename), filename)}<button onclick="sessionModalDelete(this)" style="${FOOT_LINK_CSS}">Supprimer cette séance</button></div>`;
 }
 
 function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
@@ -3398,6 +3412,10 @@ function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
   title.style.marginBottom = '16px';
   title.textContent = dstr;
   box.appendChild(title);
+  // Plusieurs activités : simple choix, Récup et Supprimer sont en bas de chaque bilan. Ils restent
+  // ici seulement pour une séance dont le bilan n'est pas rouvrable.
+  const openable = e => e.savedToGithub && !!localStorage.getItem('hiitGithubToken');
+  const several = histEntries.length + hcEx.length > 1;
 
   histEntries.forEach(e => {
     const btn = document.createElement('button');
@@ -3419,7 +3437,8 @@ function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
     del.onclick = async () => { modal.remove(); await deleteSessionEntry(e.filename); };
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;';
-    row.append(btn, del);
+    row.append(btn);
+    if (!openable(e)) row.append(del);
     box.appendChild(row);
   });
 
@@ -3437,7 +3456,7 @@ function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
   toggleBtn.style.cssText = 'margin-bottom:8px;background:var(--surface2);color:var(--text);';
   toggleBtn.textContent = !entry ? 'Ajouter Intense' : entry.type==='I' ? 'Passer en Récup' : 'Retirer la séance';
   toggleBtn.onclick = () => { modal.remove(); toggleDay(dstr); };
-  box.appendChild(toggleBtn);
+  if (!several) box.appendChild(toggleBtn);
 
   const cancelBtn = document.createElement('button');
   cancelBtn.style.cssText = 'width:100%;padding:10px;background:none;border:none;color:var(--muted);';
@@ -6929,12 +6948,13 @@ function showHcExDetail(e) {
   close.textContent = 'Fermer';
   close.onclick = () => modal.remove();
   box.appendChild(close);
-  const typeBtn = c.cls ? dayTypeBtnHtml(e.day) : '';
+  const typeBtn = c.cls ? dayTypeBtnHtml(e.day, e.id) : '';
   if (typeBtn) {
     const foot = document.createElement('div');
     foot.style.cssText = 'display:flex;justify-content:center;gap:20px;margin-top:10px;';
-    foot.innerHTML = typeBtn + `<button class="day-rm" style="${FOOT_LINK_CSS}${getEntry(e.day) ? '' : ';display:none'}">Retirer du suivi</button>`;
-    foot.querySelector('.day-rm').onclick = () => { workouts = workouts.filter(w => w.date !== e.day); S.set(KEYS.workouts, workouts); renderDashboard(); showToast('Séance retirée'); modal.remove(); };
+    const alone = dayActivities(e.day).n === 1;   // sinon « Retirer » effacerait aussi l'autre séance du Suivi
+    foot.innerHTML = typeBtn + (alone ? `<button class="day-rm" style="${FOOT_LINK_CSS}${getEntry(e.day) ? '' : ';display:none'}">Retirer du suivi</button>` : '');
+    if (alone) foot.querySelector('.day-rm').onclick = () => { workouts = workouts.filter(w => w.date !== e.day); S.set(KEYS.workouts, workouts); renderDashboard(); showToast('Séance retirée'); modal.remove(); };
     box.appendChild(foot);
   }
   modal.appendChild(box);
@@ -6968,9 +6988,8 @@ function showFreeResultsModal(combined, filename, live = null) {
   const sug = freeSuggest(combined);
   const zonesHtml = renderHrZonesHtml(combined, null, { focus: 'high', scope: 'de la séance' });
   const clsBtn = (c, label) => `<button data-cls="${c}" style="flex:1;padding:12px;border-radius:10px;font-family:var(--font);font-weight:bold;font-size:14px;border:1px solid var(--border2);cursor:pointer;">${label}</button>`;
-  // Seule activité du jour : le type affiché est celui du Suivi (modifiable en bas du bilan).
-  const day = historyDay(filename), dayW = day && dayActivities(day).n === 1 ? getEntry(day) : null;
-  const dayCls = dayW ? dayW.type : combined.classification;
+  // Type modifiable en bas du bilan : c'est lui qui est affiché.
+  const day = historyDay(filename), dayCls = (day && dayTypes(day)[filename]) || combined.classification;
   const classHtml = live
     ? `<div style="font-size:13px;margin-bottom:6px;">Classer la séance :</div>
        <div style="display:flex;gap:8px;margin-bottom:6px;">${clsBtn('I','🔥 Intense')}${clsBtn('R','🌿 Récup')}</div>
