@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T17:52:16Z';</script>
+<script>const APP_BUILD = '2026-12-28T17:56:35Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -3224,6 +3224,7 @@ function downloadSessionLocally(combined, filename) {
 
 function buildSessionSummary(combined, type) {
   if (type === 'hiit') {
+    ensureTripSquatDepth(combined);
     const reps = (combined.analysis && combined.analysis.reps) || [];
     const sprints = combined.elliptical && combined.elliptical.sprints;
     const hasSprints = !!(sprints && Object.keys(sprints).length);
@@ -3235,7 +3236,7 @@ function buildSessionSummary(combined, type) {
     reps.forEach(r => { if (r.firstS != null && r.lastS != null) (repTimes[r.name] = repTimes[r.name] || {})[r.round] = [r.firstS, r.lastS]; });
     const summary = { totalReps, exerciseCount: reps.length, repsByEx, repTimes, repAlgo: REP_ALGO_VERSION };
     if (hasSprints) summary.sprints = sprints;
-    if (combined.variant) summary.variant = combined.variant;
+    if (combined.variant) { summary.variant = combined.variant; summary.sqV = SQUAT_DEPTH_V; }
     if (combined.loads) summary.loads = combined.loads;
     if (combined.analysis.recovery && combined.analysis.recovery.drop != null) summary.hrRecovery = combined.analysis.recovery.drop;
     const cardio = hiitCardioStats(combined);
@@ -3565,7 +3566,7 @@ async function backfillHiitSummaries() {
     });
     const needTimes = e => e.summary && e.summary.repsByEx && !e.summary.repTimes && refs.has(e.filename);
     log(`Lièvre : ${[...refs].filter(f => { const e = readIndex().find(x => x.filename === f); return e && !e.summary.repTimes; }).length} séance(s) de référence à recalculer`);
-    const todo = readIndex().filter(e => e.savedToGithub && (e.type === 'hiit' ? !(e.summary && e.summary.repsByEx && e.summary.repAlgo === REP_ALGO_VERSION) || needTimes(e) || (e.date >= HR_EXCLUDED_BEFORE && !(e.summary && e.summary.qV === SCORE_VERSION)) : e.type === 'swim' ? !(e.summary && e.summary.ccV === CC_KPI_VERSION && e.summary.swimAlgo === SWIM_ALGO_VERSION) : false));
+    const todo = readIndex().filter(e => e.savedToGithub && (e.type === 'hiit' ? !(e.summary && e.summary.repsByEx && e.summary.repAlgo === REP_ALGO_VERSION) || needTimes(e) || (e.summary.variant && e.summary.sqV !== SQUAT_DEPTH_V) || (e.date >= HR_EXCLUDED_BEFORE && !(e.summary && e.summary.qV === SCORE_VERSION)) : e.type === 'swim' ? !(e.summary && e.summary.ccV === CC_KPI_VERSION && e.summary.swimAlgo === SWIM_ALGO_VERSION) : false));
     for (const entry of todo) {
       try {
         const combined = await fetchSessionFile(entry.filename, token);
@@ -3983,7 +3984,25 @@ function phaseSensorStart(p, t0) {
 // écrasait les reps lentes (= profondes) : calibration du 20/11 courtes ~24, normales ~35,
 // profondes ~53 cm. Amplitude d'une rep = sommet voisin − creux. Reps valides = reps comptées ×
 // part des creux ≥ seuil (robuste à un petit écart de comptage entre les deux méthodes).
-const SQUAT_DEPTH_EX = { 'Goblet squat': 45 };   // seuil en cm
+const SQUAT_DEPTH_EX = { 'Goblet squat': 45, 'Squats élastique': 45 };   // seuil en cm
+// (28/12) Même exigence pour les squats élastique en déplacement. Séances hôtel déjà analysées : seule
+// la profondeur est ajoutée, sans recompter les reps ni toucher à l'historique maison.
+const SQUAT_DEPTH_V = 1;
+function ensureTripSquatDepth(combined) {
+  const reps = combined && combined.variant && combined.analysis && combined.analysis.reps;
+  const acc = combined && combined.acc && combined.acc.samples;
+  if (!reps || !acc || !combined.phaseLog) return;
+  reps.forEach(r => {
+    if (!(r.name in SQUAT_DEPTH_EX) || r.ampCm != null || !(r.reps >= 2) || r.firstS == null || r.lastS == null) return;
+    const p = combined.phaseLog.find(q => q.name === r.name && (q.round || 1) === r.round);
+    const st = p && repDepthStats(acc, phaseSensorStart(p, sensorT0Ms(combined)), r.firstS, r.lastS, r.reps);
+    if (st) applySquatDepth(r, st);
+  });
+}
+function applySquatDepth(r, st) {
+  r.repsTotal = r.reps; r.ampCm = st.ampCm;
+  r.reps = Math.round(r.reps * st.amps.filter(a => a >= SQUAT_DEPTH_EX[r.name]).length / st.amps.length);
+}
 function repDepthStats(accSamples, s0, firstS, lastS, reps) {
   const FS = FS_ALGO, i0 = Math.round((s0 + firstS - 0.3) * FS), i1 = Math.round((s0 + lastS + 0.6) * FS);
   if (i0 < 0 || i1 > accSamples.length || i1 - i0 < 3 * FS || reps < 2) return null;
@@ -4026,7 +4045,7 @@ function analyzeSessionReps(accSamples, phaseLog, t0) {
     const thr = SQUAT_DEPTH_EX[p.name];
     if (thr != null && r.reps >= 2 && r.firstS != null && r.lastS != null) {
       const st = repDepthStats(accSamples, s0, r.firstS, r.lastS, r.reps);
-      if (st) { out.repsTotal = r.reps; out.ampCm = st.ampCm; out.reps = Math.round(r.reps * st.amps.filter(a => a >= thr).length / st.amps.length); }
+      if (st) applySquatDepth(out, st);
     }
     results.push(out);
   });
@@ -4978,7 +4997,9 @@ const SCORE_REF_N = 8, SCORE_REF_MIN = 3, SCORE_REF_MIN_VARIANT = 1;
 // une comparaison imparfaite que rien. Pour les reps, seulement les exercices identiques, et tous
 // coupés au même instant (REP_END_MAX_S, juste après « Prochainement ») : un exercice placé avant
 // le repos ne gagne pas de reps, et les séances d'avant le 19/12 (comptées jusqu'à 28 s) non plus.
-const SCORE_HOME_REPS_EX = ['Pompes déclinées', 'Rowing élastique', 'Squats élastique'];
+// Squats élastique : comparés aux dernières séances hôtel ET goblet squat confondues (choix de
+// Vincent : même exigence de profondeur, charge différente mais difficulté jugée comparable).
+const SCORE_HOME_REPS_EX = { 'Pompes déclinées': 'Pompes déclinées', 'Rowing élastique': 'Rowing élastique', 'Squats élastique': 'Goblet squat' };
 function scoreRepsCut(n, times) {
   if (!times || !(n > 1) || !(times[1] > REP_END_MAX_S) || !(times[1] > times[0])) return n;
   const step = (times[1] - times[0]) / (n - 1);
@@ -5038,9 +5059,15 @@ function computeHiitScore(cur, history, home = []) {
   const devs = [];
   for (const ex in cur.repsByEx) {
     const now = scoreExWork(cur, ex, !!cur.variant); if (now == null) continue;
-    const work = hist => hist.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex, !!cur.variant));
-    let ref = scoreRef(work(history), cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN);
-    if (ref == null && cur.variant && SCORE_HOME_REPS_EX.includes(ex)) ref = scoreRef(work(home));
+    const homeEx = cur.variant ? SCORE_HOME_REPS_EX[ex] : null;
+    const rows = (hist, name) => hist.filter(e => e.summary && repsSummaryUsable(e, name)).map(e => ({ f: e.filename, w: scoreExWork(e.summary, name, !!cur.variant) }));
+    const work = l => l.map(x => x.w), min = cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN;
+    let ref;
+    if (homeEx && homeEx !== ex) ref = scoreRef(work(rows(history, ex).concat(rows(home, homeEx)).sort((p, q) => p.f < q.f ? -1 : 1)), min);
+    else {
+      ref = scoreRef(work(rows(history, ex)), min);
+      if (ref == null && homeEx) ref = scoreRef(work(rows(home, homeEx)));
+    }
     if (ref) devs.push(Math.max(-.3, Math.min(.3, now / ref - 1)));
   }
   const totalReps = Object.values(cur.repsByEx).reduce((a, r) => a + Object.values(r).reduce((x, y) => x + y, 0), 0);
@@ -5184,6 +5211,7 @@ async function updateExistingSessionFile(filename, combined) {
 
 function showSessionResultsModal(combined, filename) {
   const cacheValid = combined.analysis && combined.analysis.reps && combined.analysis.algoVersion === REP_ALGO_VERSION;
+  if (cacheValid) ensureTripSquatDepth(combined);
   // Récupération : calcul léger, ajouté sans relancer le recomptage des reps.
   if (cacheValid && !('recovery' in combined.analysis)) combined.analysis.recovery = computeHiitRecovery(combined);
   // Récupération en erreur dans une séance déjà sauvegardée : on retente (calcul corrigé
