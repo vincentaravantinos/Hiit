@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T17:56:35Z';</script>
+<script>const APP_BUILD = '2026-12-28T18:08:41Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -733,7 +733,7 @@ function renderDashboard(){
     const histEntries=getHistoryEntries(dstr);
     if(isDone){const sc=dayHiitScore(histEntries);if(sc!=null){dot.textContent=sc;dot.classList.add('scored');}}const hcEx=hcExForDay(dstr);
     if(isClickable){
-      if(histEntries.length||hcEx.length){dot.onclick=()=>showDayActionMenu(dstr,histEntries,entry,hcEx);dot.title='Voir les options';}
+      if(histEntries.length||hcEx.length){dot.onclick=()=>openDay(dstr,histEntries,entry,hcEx);dot.title='Voir la séance';}
       else{dot.onclick=()=>toggleDay(dstr);dot.title=sick?'Retirer le jour malade':!isDone?'Ajouter Intense':entry.type==='I'?'Passer en Récup':isToday?'Marquer malade':'Retirer la séance';}
     }
     const lbl=document.createElement('div');lbl.className='day-label';lbl.textContent=DAYS[i];
@@ -3342,6 +3342,51 @@ async function sessionModalDelete(btn) {
   btn.closest('.sensor-modal-backdrop').remove();
 }
 
+// (28/12) Toucher un jour ouvre directement le bilan ; le menu ne sert plus que s'il y a plusieurs
+// activités ce jour-là (ou si la séance n'est pas rouvrable : pas sur GitHub, pas de token).
+// Une activité Oura qui recouvre une séance de l'app est la même activité, pas une deuxième.
+function dayActivities(dstr, hist = getHistoryEntries(dstr), hcEx = hcExForDay(dstr)) {
+  const starts = hist.map(e => { const m = /(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(e.filename || ''); return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) : null; }).filter(t => t);
+  const other = hcEx.filter(e => { const a = new Date(e.start).getTime() - 5 * 60000, b = new Date(e.end).getTime(); return !starts.some(t => t >= a && t <= b); });
+  return { hist, other, n: hist.length + other.length };
+}
+function openDay(dstr, histEntries, entry, hcEx) {
+  const d = dayActivities(dstr, histEntries, hcEx);
+  if (d.n === 1) {
+    if (!d.hist.length) { showHcExDetail(d.other[0]); return; }
+    if (d.hist[0].savedToGithub && localStorage.getItem('hiitGithubToken')) { openHistoryEntry(d.hist[0]); return; }
+  }
+  showDayActionMenu(dstr, histEntries, entry, hcEx);
+}
+// Actions rares, tout en bas du bilan. Le type (Intense/Récup) vaut pour la journée entière : il
+// n'est proposé ici que si la séance est la seule activité du jour (sinon il reste dans le menu).
+const FOOT_LINK_CSS = 'width:auto;margin:0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer';
+function dayTypeLabel(dstr) { const w = getEntry(dstr); return !w ? 'Ajouter au suivi' : w.type === 'I' ? 'Passer en Récup' : 'Passer en Intense'; }
+function dayTypeToggle(btn, dstr) {
+  const w = getEntry(dstr);
+  if (w) w.type = w.type === 'I' ? 'R' : 'I'; else workouts.push({ date: dstr, type: 'I' });
+  workouts.sort((a, b) => b.date.localeCompare(a.date));
+  S.set(KEYS.workouts, workouts);
+  renderDashboard();
+  const t = getEntry(dstr).type;
+  showToast(!w ? 'Intense ajouté ✓' : t === 'I' ? 'Passé en Intense' : 'Passé en Récup');
+  const box = btn.closest('.sensor-modal'), cls = box.querySelector('.day-cls');
+  btn.textContent = dayTypeLabel(dstr);
+  if (cls) cls.textContent = dayClsText(t);
+  const rm = box.querySelector('.day-rm'); if (rm) rm.style.display = '';
+}
+function dayClsText(t) { return 'Classée ' + (t === 'I' ? '🔥 Intense' : t === 'R' ? '🌿 Récup' : '—'); }
+function dayTypeBtnHtml(dstr) {
+  return dstr && dayActivities(dstr).n === 1 ? `<button onclick="dayTypeToggle(this,'${dstr}')" style="${FOOT_LINK_CSS}">${dayTypeLabel(dstr)}</button>` : '';
+}
+function historyDay(filename) {
+  if (!filename) return null;
+  try { const e = JSON.parse(localStorage.getItem(HISTORY_INDEX_KEY) || '[]').find(x => x.filename === filename); return e ? e.date : null; } catch (err) { return null; }
+}
+function sessionFooterHtml(filename) {
+  return `<div style="display:flex;justify-content:center;gap:20px;margin-top:10px;">${dayTypeBtnHtml(historyDay(filename))}<button onclick="sessionModalDelete(this)" style="${FOOT_LINK_CSS}">Supprimer cette séance</button></div>`;
+}
+
 function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
   const modal = document.createElement('div');
   modal.className = 'sensor-modal-backdrop';
@@ -3359,6 +3404,10 @@ function showDayActionMenu(dstr, histEntries, entry, hcEx = []) {
     btn.className = 'btn-connect';
     btn.style.marginBottom = '8px';
     btn.textContent = e.type === 'swim' ? '🏊 Voir la natation' : e.type === 'free' ? `${freeIcon(e.summary && e.summary.activity)} Voir ${(e.summary && e.summary.activity) || "l'activité libre"}` : '📊 Voir le HIIT';
+    if (histEntries.filter(x => x.type === e.type).length > 1) {   // deux séances du même type : l'heure les distingue
+      const m = /(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(e.filename || '');
+      if (m) btn.textContent += ' · ' + new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
+    }
     btn.onclick = () => { modal.remove(); openHistoryEntry(e); };
     btn.style.margin = '0';
     btn.style.flex = '1';
@@ -5267,7 +5316,7 @@ function showSessionResultsModal(combined, filename) {
       ${recHtml}
       ${zonesHtml}
       <div class="oura-card"><div class="oura-card-title">Fréquence cardiaque</div>${chr ? `<div class="oura-big">${chr.avg}<span class="oura-unit"> bpm</span></div><div class="oura-sub" style="margin-bottom:10px;">Moyenne du circuit · max. ${chr.max} bpm</div>` : ''}<div class="hrc-wrap">${hrHtml}</div></div>
-      <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button><button onclick="sessionModalDelete(this)" style="display:block;width:auto;margin:10px auto 0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer">Supprimer cette séance</button>`;
+      <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button>${sessionFooterHtml(filename)}`;
   }
   box._hc = { combined, kind: 'hiit', filename, openedAt: Date.now() };
   hiitAttachSwipe(modal, box);
@@ -6036,7 +6085,7 @@ function showSwimResultsModal(combined, filename) {
       ${zonesHtml ? `<div style="margin-bottom:16px;">${zonesHtml}</div>` : ''}
       <div style="margin-bottom:16px;">${hrHtml}</div>
       <div style="margin-bottom:16px;">${swimHtml}</div>
-      <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button><button onclick="sessionModalDelete(this)" style="display:block;width:auto;margin:10px auto 0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer">Supprimer cette séance</button>`;
+      <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button>${sessionFooterHtml(filename)}`;
   }
   box._hc = { combined, kind: 'swim', filename, openedAt: Date.now() };
   hiitAttachSwipe(modal, box);
@@ -6880,6 +6929,14 @@ function showHcExDetail(e) {
   close.textContent = 'Fermer';
   close.onclick = () => modal.remove();
   box.appendChild(close);
+  const typeBtn = c.cls ? dayTypeBtnHtml(e.day) : '';
+  if (typeBtn) {
+    const foot = document.createElement('div');
+    foot.style.cssText = 'display:flex;justify-content:center;gap:20px;margin-top:10px;';
+    foot.innerHTML = typeBtn + `<button class="day-rm" style="${FOOT_LINK_CSS}${getEntry(e.day) ? '' : ';display:none'}">Retirer du suivi</button>`;
+    foot.querySelector('.day-rm').onclick = () => { workouts = workouts.filter(w => w.date !== e.day); S.set(KEYS.workouts, workouts); renderDashboard(); showToast('Séance retirée'); modal.remove(); };
+    box.appendChild(foot);
+  }
   modal.appendChild(box);
   modal.addEventListener('click', ev => { if (ev.target === modal) modal.remove(); });
   document.body.appendChild(modal);
@@ -6911,18 +6968,21 @@ function showFreeResultsModal(combined, filename, live = null) {
   const sug = freeSuggest(combined);
   const zonesHtml = renderHrZonesHtml(combined, null, { focus: 'high', scope: 'de la séance' });
   const clsBtn = (c, label) => `<button data-cls="${c}" style="flex:1;padding:12px;border-radius:10px;font-family:var(--font);font-weight:bold;font-size:14px;border:1px solid var(--border2);cursor:pointer;">${label}</button>`;
+  // Seule activité du jour : le type affiché est celui du Suivi (modifiable en bas du bilan).
+  const day = historyDay(filename), dayW = day && dayActivities(day).n === 1 ? getEntry(day) : null;
+  const dayCls = dayW ? dayW.type : combined.classification;
   const classHtml = live
     ? `<div style="font-size:13px;margin-bottom:6px;">Classer la séance :</div>
        <div style="display:flex;gap:8px;margin-bottom:6px;">${clsBtn('I','🔥 Intense')}${clsBtn('R','🌿 Récup')}</div>
        <div style="font-size:11px;color:var(--muted);margin-bottom:16px;">Suggestion : ${sug.cls === 'I' ? 'Intense' : 'Récup'} (${sug.why})</div>`
-    : `<p style="font-size:13px;text-align:center;margin-bottom:14px;">Classée ${combined.classification === 'I' ? '🔥 Intense' : combined.classification === 'R' ? '🌿 Récup' : '—'}</p>`;
+    : `<p class="day-cls" style="font-size:13px;text-align:center;margin-bottom:14px;">${dayClsText(dayCls)}</p>`;
   box.innerHTML = `
     <h3 style="text-align:center;">${freeIcon(act)} ${act.toUpperCase()}</h3>
     <p style="font-size:13px;color:var(--muted);text-align:center;margin-bottom:14px;">Durée ${dur}</p>
     ${classHtml}
     ${zonesHtml ? `<div style="margin-bottom:16px;">${zonesHtml}</div>` : ''}
     <div style="margin-bottom:16px;">${renderHrChartSvg(combined.hr ? combined.hr.samples : null, { dt: hrSampleDt(combined) })}</div>
-    <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button><button onclick="sessionModalDelete(this)" style="display:block;width:auto;margin:10px auto 0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:11px;text-decoration:underline;cursor:pointer">Supprimer cette séance</button>`;
+    <button onclick="hcCloseModal(this)" class="btn-connect" style="margin-top:8px;">Fermer</button>${sessionFooterHtml(filename)}`;
   box._hc = { combined, kind: 'free', filename };
   if (live) {
     const paint = () => box.querySelectorAll('[data-cls]').forEach(b => {
