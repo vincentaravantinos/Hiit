@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T17:45:29Z';</script>
+<script>const APP_BUILD = '2026-12-28T17:50:36Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -3405,7 +3405,7 @@ function dayHiitScore(entries) {
   for (const e of entries) {
     if (e.type !== 'hiit' || !e.summary) continue;
     try {
-      const sc = computeHiitScore(e.summary, getHiitHistory(e.filename, e.summary.variant || null));
+      const sc = computeHiitScore(e.summary, getHiitHistory(e.filename, e.summary.variant || null), e.summary.variant ? getHiitHistory(e.filename, null) : []);
       if (sc && (best == null || sc.score > best)) best = sc.score;
     } catch (err) {}
   }
@@ -4974,6 +4974,10 @@ const SCORE_VERSION = 1;          // à incrémenter si le résumé cardio chang
 // (28/12) Programmes de déplacement (hôtel) : séances trop rares pour attendre 3 références, le
 // score est donné dès la 2e séance du même programme (comparaison plus grossière, assumée).
 const SCORE_REF_N = 8, SCORE_REF_MIN = 3, SCORE_REF_MIN_VARIANT = 1;
+// (28/12) Sans séance de référence du même déplacement, on compare aux séances maison : mieux vaut
+// une comparaison imparfaite que rien. Pour les reps, seulement les exercices identiques et placés
+// pareil (pas les squats : juste avant le repos à l'hôtel, ils durent plus longtemps).
+const SCORE_HOME_REPS_EX = ['Pompes déclinées', 'Rowing élastique'];
 const SCORE_W = { volume: .35, cardio: .30, tenue: .15, recup: .10, sprint: .10 };
 function hiitCardioStats(combined) {
   if (!combined || combined.hrExcluded || combined.noSensor) return null;
@@ -4990,13 +4994,13 @@ const scoreClamp = v => Math.max(0, Math.min(100, v));
 function scoreRef(vals, min = SCORE_REF_MIN) { const v = vals.filter(x => x != null && isFinite(x)).slice(-SCORE_REF_N); return v.length >= min ? median(v) : null; }
 // Travail d'un exercice sur la séance : reps des 4 tours × charge (si chargé), pour qu'un passage
 // à une charge plus lourde avec un peu moins de reps ne soit pas pénalisé.
-function scoreExWork(sum, ex) {
+function scoreExWork(sum, ex, noLoad) {
   const r = sum.repsByEx && sum.repsByEx[ex];
   if (!r || Object.keys(r).length < 4) return null;
   const tot = Object.values(r).reduce((a, b) => a + b, 0);
   if (!(tot > 0)) return null;
   // En déplacement, la charge enregistrée est celle de la maison (champ masqué) : on l'ignore.
-  const load = sum.variant ? null : sessionLoadFor(sum.loads, ex);
+  const load = sum.variant || noLoad ? null : sessionLoadFor(sum.loads, ex);
   return tot * (load > 0 ? load : 1);
 }
 function scoreTenue(sum) {
@@ -5013,34 +5017,40 @@ function scoreSprint(sum) {
   const ks = Object.keys(sp); if (ks.length < 4) return null;
   return { d: ks.reduce((a, k) => a + (sp[k].d || 0), 0), lv: ks.sort().map(k => sp[k].l).join('/') };
 }
-function computeHiitScore(cur, history) {
+function computeHiitScore(cur, history, home = []) {
   if (!cur || !cur.repsByEx) return null;
-  const past = history.map(e => e.summary).filter(Boolean);
+  const past = history.map(e => e.summary).filter(Boolean), pastHome = cur.variant ? home.map(e => e.summary).filter(Boolean) : [];
   const c = {};
-  const ref_ = vals => scoreRef(vals, cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN);
+  // Référence : même programme d'abord, séances maison à défaut (déplacements seulement).
+  const ref_ = f => {
+    const own = scoreRef(past.map(f), cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN);
+    return own != null ? own : scoreRef(pastHome.map(f));
+  };
   // Volume : écart moyen par exercice vs sa référence, borné à ±30 % (un exercice mal compté ne
   // fait pas s'effondrer ou s'envoler le score).
   const devs = [];
   for (const ex in cur.repsByEx) {
     const now = scoreExWork(cur, ex); if (now == null) continue;
-    const ref = ref_(history.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex)));
+    const work = (hist, noLoad) => hist.filter(e => e.summary && repsSummaryUsable(e, ex)).map(e => scoreExWork(e.summary, ex, noLoad));
+    let ref = scoreRef(work(history), cur.variant ? SCORE_REF_MIN_VARIANT : SCORE_REF_MIN);
+    if (ref == null && cur.variant && SCORE_HOME_REPS_EX.includes(ex)) ref = scoreRef(work(home, true));
     if (ref) devs.push(Math.max(-.3, Math.min(.3, now / ref - 1)));
   }
   const totalReps = Object.values(cur.repsByEx).reduce((a, r) => a + Object.values(r).reduce((x, y) => x + y, 0), 0);
   if (devs.length) { const d = devs.reduce((a, b) => a + b, 0) / devs.length; c.volume = { s: scoreClamp(75 + 150 * d), v: `${totalReps} reps` }; }
   if (cur.cardio) {
-    const r45 = ref_(past.map(p => p.cardio && p.cardio.z45)), rAvg = ref_(past.map(p => p.cardio && p.cardio.avgPct));
+    const r45 = ref_(p => p.cardio && p.cardio.z45), rAvg = ref_(p => p.cardio && p.cardio.avgPct);
     if (r45 != null && rAvg) c.cardio = { s: scoreClamp((75 + 150 * (cur.cardio.z45 - r45) + 75 + 400 * (cur.cardio.avgPct / rAvg - 1)) / 2), v: `${Math.round(100 * cur.cardio.z45)} % en Z4-Z5` };
   }
-  const t = scoreTenue(cur), rt = ref_(past.map(scoreTenue));
+  const t = scoreTenue(cur), rt = ref_(scoreTenue);
   if (t != null && rt != null) c.tenue = { s: scoreClamp(75 + 150 * (t - rt)), v: `${Math.round(100 * t)} %` };
   if (cur.hrRecovery != null) {
-    const rr = ref_(past.map(p => p.hrRecovery));
+    const rr = ref_(p => p.hrRecovery);
     if (rr != null) c.recup = { s: scoreClamp(75 + 1.5 * (cur.hrRecovery - rr)), v: `−${cur.hrRecovery} bpm` };
   }
   const sp = scoreSprint(cur);
   if (sp) {
-    const rs = ref_(past.map(scoreSprint).filter(x => x && x.lv === sp.lv).map(x => x.d));
+    const rs = ref_(p => { const x = scoreSprint(p); return x && x.lv === sp.lv ? x.d : null; });
     if (rs) c.sprint = { s: scoreClamp(75 + 150 * Math.max(-.3, Math.min(.3, sp.d / rs - 1))), v: `${sp.d} m` };
   }
   if (!c.volume) return null;
@@ -5107,10 +5117,10 @@ function renderHrZonesOuraHtml(combined) {
   const body = rows.map(r => `<div class="oura-zone"><div class="oura-zone-bar"><div style="width:${Math.max(4, Math.round(100 * r.n / maxN))}%;background:${r.color};"></div></div><span class="oura-zone-name">${r.name}</span><span class="oura-zone-val">${fmtMinSec(r.n * dt)} · ${Math.round(100 * r.n / pts.length)} %</span></div>`).join('');
   return ouraCard('Zones de fréquence cardiaque', body);
 }
-function renderHiitScoreHtml(combined, history) {
+function renderHiitScoreHtml(combined, history, home = []) {
   if (combined.noSensor || !combined.analysis) return '';
   let sc = null;
-  try { sc = computeHiitScore(buildSessionSummary(combined, 'hiit'), history); } catch (e) { logError('Score de séance', e); }
+  try { sc = computeHiitScore(buildSessionSummary(combined, 'hiit'), history, home); } catch (e) { logError('Score de séance', e); }
   if (!sc) return '';
   const b = scoreBand(sc.score);
   const names = { volume: 'Volume', cardio: 'Intensité cardio', tenue: 'Tenue R1 → R4', recup: 'Récupération', sprint: 'Sprint elliptique' };
@@ -5215,7 +5225,7 @@ function showSessionResultsModal(combined, filename) {
     box.innerHTML = `
       ${hiitNavHeaderHtml(box._hc)}
       ${combined.variant ? `<p style="font-size:12px;color:var(--accent);text-align:center;margin-bottom:6px;">Programme ${combined.programLabel || combined.variant}</p>` : ''}
-      ${renderHiitScoreHtml(combined, hist)}
+      ${renderHiitScoreHtml(combined, hist, combined.variant ? getHiitHistory(filename, null) : [])}
       ${renderHiitKeyMetricsHtml(combined, results)}
       <div class="oura-h2">En détail</div>
       ${repsHtml}
