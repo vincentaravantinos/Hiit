@@ -388,7 +388,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
 .oura-zone-val{color:rgba(214,222,236,.68)}
 .day-dot.scored{font-size:13px;font-weight:700;letter-spacing:-.3px}
 </style>
-<script>const APP_BUILD = '2026-12-28T17:41:22Z';</script>
+<script>const APP_BUILD = '2026-12-28T17:45:29Z';</script>
 </head>
 <body>
 <div id="update-banner" style="display:none;position:sticky;top:0;z-index:1000;background:#e67e22;color:#fff;padding:10px 14px;font-size:13px;text-align:center;font-family:var(--font);">
@@ -5044,10 +5044,15 @@ function computeHiitScore(cur, history) {
     if (rs) c.sprint = { s: scoreClamp(75 + 150 * Math.max(-.3, Math.min(.3, sp.d / rs - 1))), v: `${sp.d} m` };
   }
   if (!c.volume) return null;
+  // (28/12) Critères mesurés mais sans séance comparable : affichés (valeur seule), hors score.
+  const u = {};
+  if (cur.cardio && !c.cardio) u.cardio = { v: `${Math.round(100 * cur.cardio.z45)} % en Z4-Z5` };
+  if (t != null && !c.tenue) u.tenue = { v: `${Math.round(100 * t)} %` };
+  if (cur.hrRecovery != null && !c.recup) u.recup = { v: `−${cur.hrRecovery} bpm` };
   let sw = 0, acc = 0;
   for (const k in c) { sw += SCORE_W[k]; acc += SCORE_W[k] * c[k].s; }
   for (const k in c) c[k].s = scoreRescale(c[k].s);
-  return { score: Math.round(scoreRescale(acc / sw)), c };
+  return { score: Math.round(scoreRescale(acc / sw)), c, u };
 }
 // (19/12) Ré-étalonnage : avec la seule médiane, aucune séance ne dépassait 85. Séance dans la
 // moyenne → 78, nette au-dessus → 85+, et 90 reste exceptionnel (compression au-delà de 88).
@@ -5109,10 +5114,10 @@ function renderHiitScoreHtml(combined, history) {
   if (!sc) return '';
   const b = scoreBand(sc.score);
   const names = { volume: 'Volume', cardio: 'Intensité cardio', tenue: 'Tenue R1 → R4', recup: 'Récupération', sprint: 'Sprint elliptique' };
-  const rows = Object.keys(SCORE_W).filter(k => sc.c[k]).map(k => `
+  const rows = Object.keys(SCORE_W).filter(k => sc.c[k] || sc.u[k]).map(k => `
       <div style="margin:14px 0 0;">
-        <div style="display:flex;justify-content:space-between;font-size:15px;"><span>${names[k]}</span><span>${sc.c[k].v}</span></div>
-        <div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);margin-top:7px;"><div style="height:100%;width:${Math.round(sc.c[k].s)}%;border-radius:3px;background:var(--text);"></div></div>
+        <div style="display:flex;justify-content:space-between;font-size:15px;"><span>${names[k]}</span><span>${(sc.c[k] || sc.u[k]).v}</span></div>
+        ${sc.c[k] ? `<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.12);margin-top:7px;"><div style="height:100%;width:${Math.round(sc.c[k].s)}%;border-radius:3px;background:var(--text);"></div></div>` : ''}
       </div>`).join('');
   return `<div class="hiit-score open" style="padding:18px 18px 16px;border-radius:22px;background:linear-gradient(160deg,#22384a,#161d27 70%);margin:8px 0 16px;">
       <div style="display:flex;align-items:baseline;gap:12px;">
