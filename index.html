@@ -438,7 +438,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
   <div id="tab-activity" class="tab-panel">
     <button class="act-card" id="act-card-timer" onclick="openActivity('timer')"><span class="ico">⏱️</span><span><div class="ttl">HIIT</div><div class="sub">Circuit minuté, comptage des répétitions</div></span></button>
     <button class="act-card" id="act-card-swim" onclick="openActivity('swim')"><span class="ico">🏊</span><span><div class="ttl">Natation</div><div class="sub">Contre-courant, analyse des mouvements</div></span></button>
-    <button class="act-card" id="act-card-free" onclick="openActivity('free')"><span class="ico">🧗</span><span><div class="ttl">Activité libre</div><div class="sub">Escalade, vélo… FC seule, classée en fin de séance</div></span></button>
+    <button class="act-card" id="act-card-free" onclick="openActivity('free')"><span class="ico">🧗</span><span><div class="ttl">Activité libre</div><div class="sub">Escalade, vélo… classée en fin de séance</div></span></button>
   </div>
   <div id="tab-timer" class="tab-panel" style="padding:0">
     <div class="timer-wrap" id="timer-wrap">
@@ -508,7 +508,7 @@ html.oura #update-btn { color: #3a4f7a !important; border-radius: 999px !importa
     <button class="act-back" onclick="openActivity('activity')">‹ ACTIVITÉS</button>
     <div style="text-align:center;padding-top:10px;">
       <div style="font-size:15px;font-weight:bold;margin-bottom:4px;">Activité libre</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">FC seule, enregistrée dans le capteur : le téléphone peut rester au vestiaire. Intense ou Récup se choisit à la fin.</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">Enregistrée dans le capteur : le téléphone peut rester au vestiaire. Intense ou Récup se choisit à la fin.</div>
       <div id="free-chips" style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:10px;"></div>
       <input type="text" id="free-other-input" placeholder="Nom de l'activité" onchange="freeSetOther(this.value)" style="display:none;width:100%;box-sizing:border-box;margin-bottom:12px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);font-family:var(--font);font-size:14px;border-radius:8px;padding:9px 10px;text-align:center">
       <div id="free-status" style="font-size:13px;color:var(--muted);margin:6px 0 12px;min-height:18px;"></div>
@@ -2942,7 +2942,7 @@ function latestRecordingGroup(recordings) {
   return dated.filter(x => last - x.t <= 120000).map(x => x.r);
 }
 
-async function retrieveAllSensorData(baseline, maxAttempts = 5, types = REC_TYPES) {
+async function retrieveAllSensorData(baseline, maxAttempts = 5, types = REC_TYPES, onlyHr = false) {
   // Shared by the Timer, Swim and Free flows: reconnect (with retries), stop recording,
   // list, diff against the baseline, download and decode every new file. Returns
   // {ok, combined} and never throws. Chaque étape passe par withSensorRetry : un lien
@@ -2957,9 +2957,11 @@ async function retrieveAllSensorData(baseline, maxAttempts = 5, types = REC_TYPE
         await pftpEnsureReady();
         log('Lecture de la liste des fichiers...');
         const current = await listAllRecordings();
-        const fresh = baseline === 'latest' ? latestRecordingGroup(current) : current.filter(r => !baseline.has(r.path));
+        let fresh = baseline === 'latest' ? latestRecordingGroup(current) : current.filter(r => !baseline.has(r.path));
+        if (onlyHr) fresh = fresh.filter(r => r.path.toUpperCase().includes('HR'));
         if (fresh.length === 0) throw new Error('Aucun nouvel enregistrement listé.');
-        return fresh;
+        // Ordre des morceaux d'un même capteur (ACC0, ACC1… ACC10) pour les recoller plus bas.
+        return fresh.sort((a, b) => a.path.localeCompare(b.path, 'en', { numeric: true }));
       }, maxAttempts);
     } catch (err) {
       sensorLastError = (err && err.message) ? err.message : String(err);
@@ -2970,6 +2972,12 @@ async function retrieveAllSensorData(baseline, maxAttempts = 5, types = REC_TYPE
     const totalBytes = newRecordings.reduce((a, r) => a + (r.size || 0), 0);
     log(`${newRecordings.length} fichier(s) trouvé(s)` + (totalBytes ? ` — ${(totalBytes/1024).toFixed(0)} ko au total` : ''));
     const combined = { position: sensorPosition, phaseLog: null, acc: null, gyro: null, mag: null, hr: null };
+    // (28/12) Un long enregistrement peut être découpé en plusieurs fichiers par le capteur :
+    // les morceaux sont mis bout à bout (avant, le dernier écrasait les précédents).
+    const addPart = (k, part) => {
+      if (!combined[k]) { combined[k] = part; return; }
+      for (const x of part.samples) combined[k].samples.push(x);
+    };
     let fileNum = 0;
     for (const r of newRecordings) {
       fileNum++;
@@ -3002,10 +3010,10 @@ async function retrieveAllSensorData(baseline, maxAttempts = 5, types = REC_TYPE
         return { ok: false, combined: null };
       }
       try {
-        if (upper.includes('ACC')) combined.acc = decodeRecFile(bytes, 3, 16, 1);
-        else if (upper.includes('GYRO')) combined.gyro = decodeRecFile(bytes, 3, 16, 0);
-        else if (upper.includes('HR')) combined.hr = decodeHrRecFile(bytes);
-        else if (upper.includes('MAG')) combined.mag = decodeRecFile(bytes, 3, 16, 0);
+        if (upper.includes('ACC')) addPart('acc', decodeRecFile(bytes, 3, 16, 1));
+        else if (upper.includes('GYRO')) addPart('gyro', decodeRecFile(bytes, 3, 16, 0));
+        else if (upper.includes('HR')) addPart('hr', decodeHrRecFile(bytes));
+        else if (upper.includes('MAG')) addPart('mag', decodeRecFile(bytes, 3, 16, 0));
         log(`${kind} récupéré (${fileNum}/${newRecordings.length}).`);
       } catch (err) {
         logError('Échec décodage ' + r.path, err);
@@ -6637,13 +6645,14 @@ function hcCloseModal(btn) {
   }
 }
 
-// ======= Activité libre (rugby, escalade…) : FC seule enregistrée hors-ligne =======
+// ======= Activité libre (rugby, escalade…) : enregistrée hors-ligne =======
 // Même mécanique que la natation (connexion → enregistrement interne → déconnexion →
-// reconnexion et récupération à l'arrêt), mais HR uniquement : des heures d'ACC/GYRO/MAG
-// n'apporteraient rien ici. L'état est persisté : si Android tue l'onglet pendant la
+// reconnexion et récupération à l'arrêt), mais HR uniquement, sauf en
+// escalade (28/12) : ACC en plus, pour distinguer grimpe et repos (ni GYRO ni MAG). L'état est persisté : si Android tue l'onglet pendant la
 // séance, l'app rouvre sur l'activité en cours et ARRÊTER retrouve le capteur.
 // Le classement Intense/Récup est choisi à la fin (suggestion d'après durée et FC).
-const FREE_TYPES = REC_TYPES.filter(t => t.name === 'HR');
+const freeTypes = names => REC_TYPES.filter(t => names.includes(t.name));
+const freeTypeNames = act => freeHcKind(act) === 'climbing' ? ['ACC', 'HR'] : ['HR'];
 const FREE_LS = 'hiitFreePending';
 const FREE_LAST_LS = 'hiitFreeLastActivity';
 const FREE_PRESETS = ['Escalade'];
@@ -6728,7 +6737,7 @@ function freeResetButton() {
   freeRenderChips();
 }
 
-function freeShowRunning(p) {
+function freeShowRunning(p, msg = null) {
   const btn = document.getElementById('free-btn');
   const statusEl = document.getElementById('free-status');
   btn.textContent = 'ARRÊTER';
@@ -6737,10 +6746,23 @@ function freeShowRunning(p) {
   btn.onclick = () => freeStop(btn);
   freeRenderChips();
   clearInterval(freeTimerInterval);
+  if (p.endedAtMs) {
+    // Séance finie mais pas encore récupérée : le chrono ne tourne plus.
+    btn.textContent = 'RÉCUPÉRER';
+    statusEl.textContent = msg || 'Séance terminée : données encore sur le capteur.';
+    if ((p.types || []).includes('ACC')) {
+      const b = document.createElement('button');
+      b.textContent = 'Récupérer la FC seule (sans le mouvement)';
+      b.style.cssText = 'display:block;margin:10px auto 0;padding:6px;border:none;background:none;color:var(--muted);font-family:var(--font);font-size:12px;text-decoration:underline;cursor:pointer';
+      b.onclick = () => { b.disabled = true; freeStop(btn, true); };
+      statusEl.appendChild(b);
+    }
+    return;
+  }
   const tick = () => {
     const s = Math.max(0, Math.floor((Date.now() - p.startedAtMs) / 1000));
     const hh = Math.floor(s/3600), mm = String(Math.floor(s/60)%60).padStart(2,'0'), ss = String(s%60).padStart(2,'0');
-    statusEl.textContent = `${freeIcon(p.activity)} ${p.activity} — enregistrement FC... ${hh}:${mm}:${ss}`;
+    statusEl.textContent = `${freeIcon(p.activity)} ${p.activity} — enregistrement... ${hh}:${mm}:${ss}`;
   };
   tick();
   freeTimerInterval = setInterval(tick, 1000);
@@ -6769,12 +6791,21 @@ async function freeActuallyStart() {
   const btn = document.getElementById('free-btn');
   btn.disabled = true; btn.textContent = 'DÉMARRAGE...';
   try {
-    statusEl.textContent = 'Démarrage de l\'enregistrement FC...';
-    const baseline = await sensorStartRecording(FREE_TYPES);
-    const p = { deviceId: device.id, baseline, startedAtMs: Date.now(), activity: freeCurrentName() };
+    statusEl.textContent = 'Démarrage de l\'enregistrement...';
+    const activity = freeCurrentName();
+    let types = freeTypeNames(activity), baseline;
+    try { baseline = await sensorStartRecording(freeTypes(types)); }
+    catch (err) {
+      // Accéléromètre refusé par le capteur : la séance part quand même, en FC seule.
+      if (!types.includes('ACC') || !/^ACC: code erreur/.test((err && err.message) || '')) throw err;
+      logError('Accéléromètre refusé, FC seule', err);
+      types = ['HR'];
+      baseline = await sensorStartRecording(freeTypes(types));
+    }
+    const p = { deviceId: device.id, baseline, startedAtMs: Date.now(), activity, types };
     localStorage.setItem(FREE_LS, JSON.stringify(p));
     safeDisconnect();
-    log(`Activité libre (${p.activity}) : enregistrement FC démarré, capteur déconnecté.`);
+    log(`Activité libre (${p.activity}) : enregistrement ${types.join(' + ')} démarré, capteur déconnecté.`);
     freeShowRunning(p);
     showToast('Enregistrement lancé — bonne séance !');
   } catch (err) {
@@ -6784,7 +6815,7 @@ async function freeActuallyStart() {
   }
 }
 
-async function freeStop(btn) {
+async function freeStop(btn, onlyHr = false) {
   const p = freePending();
   if (!p) { freeResetButton(); return; }
   const statusEl = document.getElementById('free-status');
@@ -6802,28 +6833,33 @@ async function freeStop(btn) {
     }
   } catch (err) {
     logError('Activité libre : capteur non retrouvé', err);
-    statusEl.textContent = 'Capteur non sélectionné — réessaie (l\'enregistrement continue).';
+    statusEl.textContent = p.endedAtMs ? 'Capteur non sélectionné — réessaie.' : 'Capteur non sélectionné — réessaie (l\'enregistrement continue).';
     btn.disabled = false;
     return;
   }
   clearInterval(freeTimerInterval);
-  const endedAtMs = Date.now();
+  // Heure de fin mémorisée au premier arrêt : un nouvel essai n'allonge pas la séance.
+  if (!p.endedAtMs) { p.endedAtMs = Date.now(); localStorage.setItem(FREE_LS, JSON.stringify(p)); }
+  const endedAtMs = p.endedAtMs;
   const durationS = (endedAtMs - p.startedAtMs) / 1000;
   btn.textContent = 'RÉCUPÉRATION...';
-  statusEl.textContent = 'Récupération des données FC...';
+  statusEl.textContent = 'Récupération des données...';
   sensorProgressExtraEl = statusEl;
-  const { ok, combined } = await retrieveAllSensorData(new Set(p.baseline), 5, FREE_TYPES);
+  // Écran gardé allumé pendant le téléchargement (plus long avec l'accéléromètre).
+  let wl = null; try { wl = await navigator.wakeLock.request('screen'); } catch (e) {}
+  const { ok, combined } = await retrieveAllSensorData(new Set(p.baseline), 5, freeTypes(p.types || ['HR']), onlyHr);
   sensorProgressExtraEl = null;
+  try { if (wl) wl.release(); } catch (e) {}
   if (!ok) {
     safeDisconnect(); device = null; // prochain essai : objet capteur neuf
     showToast('⚠️ Récupération échouée — les données restent sur le capteur');
-    freeShowRunning(p);
-    statusEl.textContent = 'Récupération échouée — rapproche le capteur et réappuie sur ARRÊTER.';
+    freeShowRunning(p, 'Récupération échouée — rapproche le capteur et réessaie.');
     return;
   }
   combined.activity = p.activity;
   combined.startedAtMs = p.startedAtMs;
   combined.endedAtMs = endedAtMs;
+  combined.sensorT0Ms = p.startedAtMs; // FC calée sur l'horloge réelle, pas sur la durée ACC
   combined.durationS = durationS;
   combined.suggestedClass = freeSuggest(combined).cls;
   combined.classification = combined.suggestedClass;
